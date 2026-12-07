@@ -1290,6 +1290,28 @@ bool Dflash2Drafter::context_wait(std::string& err) {
 }
 
 bool Dflash2Drafter::draft(const float* taps, int n_new, int64_t pos0, int32_t anchor, int32_t* drafts, float* probs, std::string& err) {
+    if (n_new > kRows) {
+        // A long prompt-lookup window committed more than kRows rows (the graphs hold kRows).  The leading n_new - 1 rows go in as context, and the
+        // last row is staged at row 0 of the taps buffer (the pointer the graphs were captured on); row 0 is saved first and put back afterwards.
+        if (!bound_) { err = "dflash2: not bound"; return false; }
+        const OnDevice on_device(device_);
+        const size_t tap_n = (size_t) taps_.size() * (size_t) N_;
+        const size_t row_bytes = tap_n * sizeof(float);
+        if (!context(taps, n_new - 1, pos0, err)) return false;
+        float* t = const_cast<float*>(taps);
+        void* save = nullptr;
+        if (cudaMalloc(&save, row_bytes) != cudaSuccess) { err = "dflash2: draft rows out of range (no scratch for the split)"; cudaGetLastError(); return false; }
+        bool ok = cudaMemcpyAsync(save, t, row_bytes, cudaMemcpyDeviceToDevice, cs_) == cudaSuccess &&
+                  cudaMemcpyAsync(t, t + (size_t) (n_new - 1) * tap_n, row_bytes, cudaMemcpyDeviceToDevice, cs_) == cudaSuccess;
+        if (!ok) err = std::string("dflash2: ") + cudaGetErrorString(cudaGetLastError());
+        ok = ok && draft_launch(taps, 1, pos0 + n_new - 1, anchor, err) && draft_finish(drafts, probs, err);
+        if (cudaMemcpyAsync(t, save, row_bytes, cudaMemcpyDeviceToDevice, cs_) != cudaSuccess || cudaStreamSynchronize(cs_) != cudaSuccess) {
+            if (ok) err = std::string("dflash2: ") + cudaGetErrorString(cudaGetLastError());
+            ok = false;
+        }
+        cudaFree(save);
+        return ok;
+    }
     return draft_launch(taps, n_new, pos0, anchor, err) && draft_finish(drafts, probs, err);
 }
 
