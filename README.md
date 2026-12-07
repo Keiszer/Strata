@@ -17,7 +17,13 @@ the dense weights on the GPU and gives the rest of the VRAM to the expert cache.
   - AMD RDNA4 (`gfx1200`, `gfx1201`, `gfx1250`, e.g. Radeon RX 9070 / 9070 XT)
   - AMD RDNA3 Discrete (`gfx1100`, `gfx1101`, `gfx1102`, e.g. Radeon RX 7900 XTX / 7800 XT)
   - AMD RDNA3.5 / RDNA3 Integrated APU (`gfx1150`, `gfx1151`, e.g. Strix Halo / Radeon 8060S)
-- Model: `tsaipifong/Swift-1.5-Qwen3.8-Flash-Next-MXFP4-GGUF` (`ple-IQ4_NL`, 3 shards, 99.75 GB).
+- **Models & Branches**:
+  - **Qwen4-35B-A3B-MXFP4 (`v0.4.0`, branch [`qwen4-35b-a3b`](https://github.com/dardeaw/strata-mxfp4-rdna/tree/qwen4-35b-a3b))**:
+    - Engine `0.1.75.1` (`STRATA_GEOMETRY=q4_lite`) + `Qwen4-35B-A3B-MXFP4_MOE.gguf` + `DFlash2` (`N=2048, NH=16, NKV=2`), RDNA4 (`gfx1201`) & RDNA3 (`gfx11`) MXFP4 prefill, `hipBLASLt` top-4 heuristic bucketing, and RDNA4 `q4_0` WMMA prompt attention.
+    - **RX 9070 16 GB (`gfx1201`) Performance (`bench_qwen4.py qwen4-35b --quick`)**:
+      - **Prefill (`pp`)**: 2K `1,837.4` | 4K `4,085.6` | 8K `4,719.7` | 16K `5,051.5` | 32K `4,961.6` | 65K `5,074.5` (`10.5s`) | 131K `5,037.6` (`20.9s`) tok/s
+      - **Decode (`tg`)**: `short` `66.70` | `prose` `79.70` | `code` `99.40` | `json` `76.70` tok/s
+  - **Qwen3.8-Flash-Next (`v0.1.60`, branch `mxfp4-rdna`)**: `tsaipifong/Swift-1.5-Qwen3.8-Flash-Next-MXFP4-GGUF` (`ple-IQ4_NL`, 3 shards, 99.75 GB).
 - Default: `configs/mxfp4-rdna.json` (grow config) + automatic architecture defaults.
 - The MXFP4 experts are dequantized to E4M3 with their E8M0 block scale folded
   in (exact: a power of two times at most four significant bits), the

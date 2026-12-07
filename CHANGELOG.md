@@ -1,5 +1,26 @@
 # Changelog
 
+## Qwen4-35B-A3B MXFP4 (RDNA4 + RDNA3, engine `0.1.75.1` `q4_lite`) — 2026-12-07
+
+Version **0.4.0** (branch: [`qwen4-35b-a3b`](https://github.com/dardeaw/strata-mxfp4-rdna/tree/qwen4-35b-a3b), release [`v0.4.0`](https://github.com/dardeaw/strata-mxfp4-rdna/releases/tag/v0.4.0)).
+
+### Highlights
+- **Rebased onto Upstream Strata `0.1.75.1` (`STRATA_GEOMETRY=q4_lite`)**:
+  - Native `q4_lite` geometry (`N=2048, HC=4, D=8192, LR=256, K=8, NE=256, n_ff=512, HV=32`, 16:2 GQA) with `.attn_qkv_gate.weight` split handling in `native_dense.cpp`.
+- **RDNA4 (`gfx1201`) & RDNA3 (`gfx11`) MXFP4 Prefill + Kernel Fixes**:
+  - Ported `T_MXFP4` (`type 39`) fused prefill kernels in `moe_fused_iq.cu` for RDNA4 (`native_w11_kernel`) and RDNA3 (`native_h11p_kernel` / `native_f16_kernel`).
+  - Fixed `kvalues_fp4` table initialization in `native_w11_kernel` / `native_h11p_kernel` / `native_f16_kernel` and excluded `T_MXFP4` from `GU256` superblock indexing (`46f9ca3`).
+  - Enabled `hipBLASLt` top-4 heuristic auto-tune with token-range bucketing (`0f088c2ec`) to avoid per-chunk re-tuning.
+  - Ported RDNA4 `q4_0` WMMA prompt attention (`145aba19e`) in `qsa_prompt_attn.cu`.
+- **Decode (`MXFP4`, `DFlash2`, `N=2048` Unroll)**:
+  - Ported `MXFP4` `vec_dot_mxfp4_q8_1`, `Split<39>`, `EdGrid<39>`, `ed_gu_mxfp4_rows`, `dq_mxfp4`, and `N=2048` `STRATA_SMALL_UNR` fast paths.
+  - Updated `DFlash2` drafter (`RadixArk/Qwen4-35B-A3B-Dflash2`) for `N=2048, NH=16, NKV=2`.
+
+### RX 9070 16 GB (`gfx1201`, Nobara Linux) Benchmarks (`bench_qwen4.py qwen4-35b --quick`)
+- **Prefill (`pp`)**: 2K **1,837.4** | 4K **4,085.6** | 8K **4,719.7** | 16K **5,051.5** | 32K **4,961.6** | 65K **5,074.5** (`10.5s`) | 131K **5,037.6** (`20.9s`) tok/s.
+- **Decode (`tg`)**: `short` **66.70** | `prose` **79.70** | `code` **99.40** | `json` **76.70** tok/s.
+- **Correctness**: 5/5 needle recall verified across `79` to `10,717` tokens.
+
 ## RDNA3 (GFX1101 / RX 7800 XT) Tuning, MBufo Tools Ladder & 8-Task ReAct Suite (fork) — 2026-11-14
 
 Version 0.1.60.
