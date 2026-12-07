@@ -65,7 +65,34 @@ Both architectures are fully validated: RDNA4 runs native FP8 WMMA (`gfx1201`), 
 
 ## Results
 
-### RDNA4 (AMD Radeon RX 9070, 16 GB, gfx1201)
+### Qwen4-35B-A3B-MXFP4 (`v0.4.0`, branch [`qwen4-35b-a3b`](https://github.com/dardeaw/strata-mxfp4-rdna/tree/qwen4-35b-a3b)) — RX 9070 (16 GB, gfx1201)
+
+Measured with `bench_qwen4.py qwen4-35b --quick` on AMD Radeon RX 9070 (16 GB, `gfx1201`, Nobara Linux), engine `0.1.75.1` (`STRATA_GEOMETRY=q4_lite`), running `--kv q4_0`, `--max-context 131072`, `--spec 7 --draft dflash2`, `LimitMEMLOCK=infinity`, `STRATA_HC_Q8=1`, `STRATA_PF_FUSED=1`, `STRATA_PF_FUSED_MXFP4=1`, `STRATA_EXPDEC=1`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `--adapt-async 1`:
+
+#### Prefill Ladder (`qwen4-35b --quick`)
+
+| Target | Prefill Speed | Wall Time |
+|---:|---:|---:|
+| 2K | **1,837.4 tok/s** | — |
+| 4K | **4,085.6 tok/s** | — |
+| 8K | **4,719.7 tok/s** | — |
+| 16K | **5,051.5 tok/s** | — |
+| 32K | **4,961.6 tok/s** | — |
+| 65K | **5,074.5 tok/s** | 10.5 s |
+| 131K | **5,037.6 tok/s** | 20.9 s |
+
+#### Decode Scenarios (`DFlash2`, `--spec 7`)
+
+| Scenario | Decode Speed |
+|---|---:|
+| `short` | **66.70 tok/s** |
+| `prose` | **79.70 tok/s** |
+| `code` | **99.40 tok/s** |
+| `json` | **76.70 tok/s** |
+
+- **Needle Recall Verification**: **5/5 PASS** across `79` to `10,717` tokens.
+
+### Qwen3.8-Flash-Next — RDNA4 (AMD Radeon RX 9070, 16 GB, gfx1201)
 
 Measured with `bench_protocol.py` on AMD Radeon RX 9070 (16 GB, gfx1201, Nobara Linux), running `--kv q4_0` (optimized WMMA matrix-core S6 kernel) with in-file MTP on (`--spec 4`, resident budget 55 GiB, 13 CPU pool workers):
 
