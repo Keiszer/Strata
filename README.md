@@ -284,3 +284,10 @@ This repository provides two complementary tool/agent benchmark suites for valid
      ```bash
      python tools/tools_react.py --base-url http://127.0.0.1:8081/v1 --model <id> --key strata67
      ```
+## RDNA3 (`gfx11`) Notes — Qwen4-35B-A3B (`v0.4.0`)
+
+- **Required Environment Switches on Discrete RDNA3 (`gfx1100` / `gfx1101` / `gfx1102`, e.g. RX 7800 XT)**:
+  - `STRATA_PF_F16=1` + `STRATA_PF_FUSED_MXFP4=1`: enables `native_f16_kernel<T_MXFP4>` / `native_h11p_kernel<T_MXFP4>` FP16 matrix-core fused prefill (in `arch_defaults.cpp`, `STRATA_PF_F16` is only auto-enabled for Windows `gfx1151`; without it discrete RDNA3 falls back to `dequant` + `hipBLAS` FP16).
+  - `STRATA_HIP_WMMA=1`: enables `gfx11` matrix-core prompt attention (`STRATA_PA_GFX11=1` in `qsa_prompt_attn.cu`, which is opt-in on `gfx11` vs default-on on Linux `gfx12`).
+- **16 GB RDNA3 KV Sizing**: Explicitly set `--kv-resident 20480` (with `--kv q4_0 --kv-grow`) to prevent `vram_fit` from walking KV residency down too aggressively.
+- **Verification Status**: `v0.4.0` (`0.1.75.1` `q4_lite`) RDNA3 `T_MXFP4` kernels (`d13d372`, `46f9ca3`) are compiled in and validated on `gfx1201` (RX 9070); hardware benchmarking on `gfx1101` (RX 7800 XT) is pending.
