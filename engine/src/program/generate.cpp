@@ -16986,6 +16986,9 @@ int main(int argc, char** argv) {
         policy.set_sizes(lookup_size_mask(o));
         // a layer split's hand-off buffers hold kVerifyNarrowT rows: its windows stay at that
         if (n_stages > 1) policy.set_sizes(policy.sizes() & ((2u << strata::kernels::kVerifyNarrowT) - 1u));
+        // the verifier's own window: --batch with the slots' drafts starts it at kVerifyNarrowT rows, so a --lookup-max-t window past that
+        // ("verify: window size out of range (T=12, max_t=8)") is not one the run can verify
+        if (ver.max_t() >= 1 && ver.max_t() < 31) policy.set_sizes(policy.sizes() & ((2u << ver.max_t()) - 1u));
         // --draft-costs: this machine's fixed window costs, or learn them in this run (draft_costs_key(), CostLearner)
         constexpr int64_t kDraftCostRounds = 1000;   // a learning stretch: about 3,000 generated tokens (DFlash2: 24 requests of 256 tokens = 1,215 rounds)
         constexpr int kDraftCostMinN = 20;           // a window size needs this many rounds to be measured (fewer: filled in)
