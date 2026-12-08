@@ -838,6 +838,30 @@ def _screens_missing() -> str | None:
     return next((m for m in ("rich", "textual") if importlib.util.find_spec(m) is None), None)
 
 
+def keep_drafter_choices(a) -> bool:
+    """`strata launch --preset NAME --loop off` (or --mtp / --drafting) on a Qwen4 preset: the choice is kept in the preset.  Flags next to --preset change this start only, but the Loop and the draft layer are
+    written into the model's run config (their keys), so a preset that went on saying `loop on` brought an Off back at the next start from it (Docker: `docker exec ... launch --loop off`, then `docker restart`,
+    APP-QA).  Only these three settings, only for a Qwen4 preset, only the ones given.  Returns True when the preset was changed.  Never raises: keeping it is a convenience."""
+    from strata_cli.launch import store
+    given = {k: getattr(a, k) for k in ("loop", "mtp", "drafting") if getattr(a, k, None)}
+    if not given or not getattr(a, "preset", None):
+        return False
+    try:
+        saved = store.load(a.preset, missing_ok=True)
+        if saved is None or saved.family != S.QWEN4_FAMILY:
+            return False
+        changed = False
+        for key, value in given.items():
+            if getattr(saved, key, None) != value:
+                setattr(saved, key, value)
+                changed = True
+        if changed:
+            store.save(saved, saved.name or a.preset)
+        return changed
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def final_hint_lines(s, preset_saved: bool) -> list[str]:
     """The last lines of a flag launch: how to connect an app and how to stop.  `--preset "<name>"` is suggested only when a preset by that name exists
     (--preset NAME, or --save-preset NAME); otherwise the plain command, and how to keep the settings."""
@@ -1114,7 +1138,7 @@ def run_launch(a: argparse.Namespace) -> int:
                 _say(f"  download  {(plan.get('download') or {}).get('text', '')}")
                 if plan.get("drafting"):
                     _say(f"  drafting  {plan['drafting'].replace('Drafting: ', '', 1)}")
-                tune_word = "built-in" if s.family in ("hy4-flash", "inkling-2-mini") else s.tune
+                tune_word = "built-in" if s.family in ("hy4-flash", "inkling-2-mini") else s.tune if s.tune == "skip" or runner.tuning_applies() else "skipped (no tuning settings)"
                 _say(f"  tuning    {tune_word}    access {S.ACCESS_WORDS[s.access]}, port {s.port}"
                      + ("    API key on" if s.api_key else ""))
                 for n in notes:
@@ -1168,7 +1192,8 @@ def run_launch(a: argparse.Namespace) -> int:
             saved = store.save(s, s.name)
             store.touch_used(saved.name)
         elif a.preset:
-            store.touch_used(a.preset)                      # flags next to --preset change this start only
+            store.touch_used(a.preset)                      # flags next to --preset change this start only ...
+            keep_drafter_choices(a)                         # ... except Qwen4's Loop and draft layer, which are saved in the run config and so stay in the preset too
         if not result.serving:
             if machine:
                 print(json.dumps({"schema_version": 1, "ok": True, "serving": False, "name": s.name, "profile": result.profile,
