@@ -24201,15 +24201,17 @@ int main(int argc, char** argv) {
                 solo_dfr_cnt = 0;
                 return true;
             };
-            // the next round's drafts from the committed rows' taps (DFlash2), as the CLI loop does
-            auto draft_df2 = [&](int a_) -> bool {
-                if (!flush_solo_df2(p)) return false;
-                int32_t dd[strata::core::Dflash2Drafter::kDrafts];
-                float pp[strata::core::Dflash2Drafter::kDrafts];
-                const float* tp = df2_win_taps(a_ + 1, err);
-                if (tp == nullptr || !df2.draft(tp, a_ + 1, p, outv[(size_t) a_], dd, pp, err)) return false;
-                for (size_t i = 0; i < drafts.size() && i < (size_t) strata::core::Dflash2Drafter::kDrafts; ++i) { drafts[i] = dd[i]; dprob[i] = pp[i]; }
-                if (ss.ple.ready() && ss.ple.table != nullptr) {   // the PLE rows of the next window's tokens, read ahead (as the MTP's draft does)
+            // STRATA_DRAFT_OVERLAP=1: launch the DFlash2 round on the drafter's stream and finish it (the wait and the
+            // picks) only where the drafts are read -- the next window's choice -- so the graph runs beside the adapt
+            // join, the round's bookkeeping and the next window's proposal search.  Same graph, same stream order
+            // against the taps (the launch sits where draft() sat); only the host wait moves.  Unset or =0: serial.
+            static const bool draft_ov_on = [] { const char* e = std::getenv("STRATA_DRAFT_OVERLAP"); return e != nullptr && e[0] == '1'; }();
+            bool draft_ov_pending = false;
+            int draft_ov_a = 0;
+            Clock::time_point draft_ov_t0{};
+            // the PLE rows of the next window's tokens, read ahead (as the MTP's draft does); a_ is the committed row count - 1
+            auto df2_ple_prefetch = [&](int a_) {
+                if (ss.ple.ready() && ss.ple.table != nullptr) {
                     int n_pf = 0;
                     const int cap = std::min<int>(S_mtp, (int) drafts.size() + 1);
                     for (int t = 1; t < cap && (req_spec_min_p <= 0.0 || dprob[(size_t) t - 1] >= (float) req_spec_min_p); ++t) ++n_pf;
@@ -24224,10 +24226,51 @@ int main(int argc, char** argv) {
                     pf(outv[(size_t) a_]);
                     for (int i = 0; i < n_pf; ++i) pf(drafts[(size_t) i]);
                 }
+            };
+            // the next round's drafts from the committed rows' taps (DFlash2), as the CLI loop does
+            auto draft_df2 = [&](int a_) -> bool {
+                draft_ov_t0 = Clock::now();
+                if (!flush_solo_df2(p)) return false;
+                int32_t dd[strata::core::Dflash2Drafter::kDrafts];
+                float pp[strata::core::Dflash2Drafter::kDrafts];
+                const float* tp = df2_win_taps(a_ + 1, err);
+                if (draft_ov_on) {   // overlap: queue the round now, read its picks at finish_draft_ov below
+                    if (tp == nullptr || !df2.draft_launch(tp, a_ + 1, p, outv[(size_t) a_], err)) return false;
+                    draft_ov_pending = true;
+                    draft_ov_a = a_;
+                    return true;
+                }
+                if (tp == nullptr || !df2.draft(tp, a_ + 1, p, outv[(size_t) a_], dd, pp, err)) return false;
+                for (size_t i = 0; i < drafts.size() && i < (size_t) strata::core::Dflash2Drafter::kDrafts; ++i) { drafts[i] = dd[i]; dprob[i] = pp[i]; }
+                df2_ple_prefetch(a_);
                 return true;
             };
+            // an overlapped draft's finish: the wait, the picks into drafts/dprob, the PLE read-ahead.  Called where
+            // the drafts are first read (the next window's choice), before the bookkeeping that times the round when
+            // the graph is already done, and on every exit path that could leave it in flight (the drafter's staged
+            // meta and ring log are not safe to touch until its stream is done).
+            auto finish_draft_ov = [&]() -> bool {
+                if (!draft_ov_pending) return true;
+                draft_ov_pending = false;
+                int32_t dd[strata::core::Dflash2Drafter::kDrafts];
+                float pp[strata::core::Dflash2Drafter::kDrafts];
+                if (!df2.draft_finish(dd, pp, err)) return false;
+                for (size_t i = 0; i < drafts.size() && i < (size_t) strata::core::Dflash2Drafter::kDrafts; ++i) { drafts[i] = dd[i]; dprob[i] = pp[i]; }
+                df2_ple_prefetch(draft_ov_a);
+                dt_draft += std::chrono::duration<double, std::milli>(Clock::now() - draft_ov_t0).count();
+                return true;
+            };
+            auto try_finish_draft_ov = [&]() -> bool {   // finish now only if the graph is already done (free)
+                if (!draft_ov_pending) return true;
+                bool ready = false;
+                { const strata::core::OnDevice on(df2.device()); ready = cudaStreamQuery(df2.stream()) == cudaSuccess; }
+                return ready ? finish_draft_ov() : true;
+            };
 #else
+            bool draft_ov_pending = false;   // (no DFlash2 in this build: the overlap helpers are no-ops)
             auto draft_df2 = [&](int) -> bool { return false; };
+            auto finish_draft_ov = [&]() -> bool { return true; };
+            auto try_finish_draft_ov = [&]() -> bool { return true; };
 #endif
             if (df2_trace != nullptr) std::fprintf(df2_trace, "# request prompt %lld df2 %d spec %d\n", (long long) n, req_df2 ? 1 : 0, S_mtp);
 #ifdef STRATA_WITH_LOOP
@@ -24246,6 +24289,7 @@ int main(int argc, char** argv) {
                 int sfx_match = 0;
                 bool dfr_lookup = false;
                 int dfr_T = 0, dfr_match = 0;
+                if (!finish_draft_ov()) { std::printf("ERR %s\n", err.c_str()); return 1; }   // STRATA_DRAFT_OVERLAP: the drafts are read below (window choice / proposal); nothing touches the drafter before this
 #if defined(STRATA_HAVE_DFLASH2)
                 if (df2_deferred) {   // the draft skipped for a long lookup match: the lookup if the policy takes it, else the draft now (same taps and rows)
                     df2_deferred = false;
@@ -24761,7 +24805,7 @@ int main(int argc, char** argv) {
                 {
                     const Clock::time_point tw3 = Clock::now();
                     auto msd = [](Clock::time_point a0, Clock::time_point b0) { return std::chrono::duration<double, std::milli>(b0 - a0).count(); };
-                    dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); dt_draft += msd(tw2, tw3);
+                    dt_run += msd(tw0, tw1); dt_commit += msd(tw1, tw2); if (!draft_ov_pending) dt_draft += msd(tw2, tw3);   // STRATA_DRAFT_OVERLAP: an in-flight draft's latency lands in dt_draft at its finish
                     ++dec_windows; dec_T += merged ? 1 : T;   // a merged window's prompt rows are not decode rows
                 }
                 pcie_auto_step(req_pcie_frac);   // the default share, refined from the CPU pool's speed (PcieAuto); a request's own share is left alone
@@ -24773,6 +24817,7 @@ int main(int argc, char** argv) {
                     asw_wait_ms += asw_join;
                 }
                 if (!adapt_ok) {
+                    (void) finish_draft_ov();   // leave the drafter synced on the way out (best effort: the adapt failure is the error)
                     std::printf("ERR an adaptive refill failed\n");
                     return 1;
                 }
@@ -24802,6 +24847,7 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
                 }
+                if (!try_finish_draft_ov()) { std::printf("ERR %s\n", err.c_str()); return 1; }   // done already: finish free, so the round times below keep the draft in them
                 if (gated_proposal && !eos && !initial_round)
                     source_policy.observe_committed(from_sfx, from_sfx ? T : std::min<int>(S_mtp, (int) std::min<int64_t>(S, o.max_context - p)),
                                                     a, sfx_match);
@@ -24833,6 +24879,7 @@ int main(int argc, char** argv) {
                                          std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
                 if (eos) { finish = "stop"; break; }
                 if (stop_req.load()) {
+                    if (!finish_draft_ov()) { std::printf("ERR %s\n", err.c_str()); return 1; }   // the context() below rewrites the drafter's staged meta
 #if defined(STRATA_HAVE_DFLASH2)
                     if (df2_end_update && use_df2 && req_df2 && !merged && produced_n < cap_now() && (df2_deferred || !draft_on)) {
                         (void) flush_solo_df2(p);
@@ -24850,6 +24897,7 @@ int main(int argc, char** argv) {
             // GEN hold=N:ID reached (ID not emitted): the server wraps up the thinking or asks for more
             // (a --batch admission is a GEN of one token whose hold may be that one token: the slot must not start then)
             if (hold_on && std::strcmp(finish, "length") == 0 && produced_n >= req_hold_n && (produced_n < max_new || admit_slot >= 0)) finish = "hold";
+            if (!finish_draft_ov()) { std::printf("ERR %s\n", err.c_str()); return 1; }   // STRATA_DRAFT_OVERLAP: no round reads an in-flight draft
             if (!keep_sync()) { std::printf("ERR %s\n", err.c_str()); return 1; }
             const double decode_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();
             dc_last_end = Clock::now();   // the busy run goes on when the next request starts within CostLearner::kIdleS of this
@@ -26687,6 +26735,13 @@ int main(int argc, char** argv) {
         double ub_ema_rate = 0.70;
         double ub_warm_tok = 0.0, ub_warm_ms = 0.0;
         int ub_warm_n = 0;
+        // STRATA_DRAFT_OVERLAP=1: launch the DFlash2 round on the drafter's stream and finish it (the wait and the
+        // picks) only where the drafts are read -- the next round's window choice -- so the graph runs beside the
+        // adapt join, the round's bookkeeping and the next round's proposal search.  Same graph, same stream order
+        // against the taps (the launch sits where draft() sat); only the host wait moves.  Unset or =0: serial.
+        static const bool draft_ov_on = [] { const char* e = std::getenv("STRATA_DRAFT_OVERLAP"); return e != nullptr && e[0] == '1'; }();
+        bool draft_ov_pending = false;
+        int draft_ov_a = 0;
         // the next round's drafts after a commit: the MTP chain, or the DFlash2 block from the committed rows' taps
         auto draft_next = [&](int T_, int a_) -> bool {
 #if defined(STRATA_HAVE_DFLASH2)
@@ -26700,6 +26755,12 @@ int main(int argc, char** argv) {
                 }
                 static const bool wait_commit_first = std::getenv("STRATA_DF2_WAITCOMMIT") != nullptr;   // measurement: no overlap with the async commit
                 if (wait_commit_first && !ver.wait_commit(err)) return false;
+                if (draft_ov_on) {   // overlap: queue the round now, read its picks at finish_draft_ov below
+                    if (!df2.draft_launch(ver.tap_dev(), a_ + 1, p, outv[(size_t) a_], err)) return false;
+                    draft_ov_pending = true;
+                    draft_ov_a = a_;
+                    return true;
+                }
                 int32_t dd[strata::core::Dflash2Drafter::kDrafts];
                 float pp[strata::core::Dflash2Drafter::kDrafts];
                 if (!df2.draft(ver.tap_dev(), a_ + 1, p, outv[(size_t) a_], dd, pp, err)) return false;
@@ -26754,11 +26815,80 @@ int main(int argc, char** argv) {
             return mtp.draft_long(T_, outv.data(), p, a_, drafts.data(), err, dprob.data(), (float) o.spec_min_p,
                                   nullptr, gated_proposal ? &generation : nullptr);
         };
+        // an overlapped draft's finish: the wait, the picks into drafts/dprob, the tree plan, the PLE read-ahead
+        // (the serial draft_next path above does the same inline).  Called where the drafts are first read (the next
+        // round's window choice), before the round timing when the graph is already done, and on every exit path
+        // that could leave it in flight (the drafter's staged meta and ring log are unsafe to touch until done).
+        auto finish_draft_ov = [&]() -> bool {
+            (void) draft_ov_on;   // used only inside draft_next's DFlash2 branch (keeps non-DFlash2 builds warning-free)
+            if (!draft_ov_pending) return true;
+            draft_ov_pending = false;
+#if defined(STRATA_HAVE_DFLASH2)
+            int32_t dd[strata::core::Dflash2Drafter::kDrafts];
+            float pp[strata::core::Dflash2Drafter::kDrafts];
+            if (!df2.draft_finish(dd, pp, err)) return false;
+            for (size_t i = 0; i < drafts.size() && i < (size_t) strata::core::Dflash2Drafter::kDrafts; ++i) { drafts[i] = dd[i]; dprob[i] = pp[i]; }
+#if !defined(STRATA_GPU_METAL)
+            if (ubtree_mode > 0 && ubtree_mode != 4 && df2.tree_mode()) { df2.last_tree(cur_tree); have_tree = true; }
+            else { have_tree = false; }
+#endif
+            if (ss.ple.ready() && ss.ple.table != nullptr) {   // as in draft_next's serial path
+                if (ubtree_mode > 0 && have_tree && cur_tree.T >= 1) {
+                    for (int u = 0; u < cur_tree.T; ++u) {
+                        const int p1 = cur_tree.parent[u];
+                        int32_t prev[2];
+                        if (p1 < 0) {
+                            prev[0] = ss.ple_prev[0];
+                            prev[1] = ss.ple_prev[1];
+                        } else {
+                            const int p2 = cur_tree.parent[p1];
+                            prev[0] = (p2 < 0) ? ss.ple_prev[1] : cur_tree.tok[p2];
+                            prev[1] = cur_tree.tok[p1];
+                        }
+                        uint32_t rows16[strata::kernels::PLE_N_HEADS];
+                        strata::kernels::ngram_rows(&cur_tree.tok[u], prev, 1, ss.ple.consts, rows16);
+                        ss.ple.table->prefetch_rows(rows16);
+                    }
+                } else {
+                    int n_pf = 0;
+                    const int cap = std::min<int>(S_mtp, (int) drafts.size() + 1);
+                    double chain = 1.0;
+                    for (int t = 1; t < cap; ++t) {
+                        if (o.draft_conf > 0.0) { if ((chain *= (double) dprob[(size_t) t - 1]) < o.draft_conf) break; }
+                        else if (o.spec_min_p > 0.0 && dprob[(size_t) t - 1] < (float) o.spec_min_p) break;
+                        ++n_pf;
+                    }
+                    int32_t prev[2] = {ss.ple_prev[0], ss.ple_prev[1]};
+                    auto pf = [&](int32_t tok) {
+                        uint32_t rows16[strata::kernels::PLE_N_HEADS];
+                        strata::kernels::ngram_rows(&tok, prev, 1, ss.ple.consts, rows16);
+                        prev[0] = prev[1];
+                        prev[1] = tok;
+                        ss.ple.table->prefetch_rows(rows16);
+                    };
+                    pf(outv[(size_t) draft_ov_a]);
+                    for (int i = 0; i < n_pf; ++i) pf(drafts[(size_t) i]);
+                }
+            }
+#endif
+            return true;
+        };
+        auto try_finish_draft_ov = [&]() -> bool {   // finish now only if the graph is already done (free)
+            if (!draft_ov_pending) return true;
+#if defined(STRATA_HAVE_DFLASH2)
+            bool ready = false;
+            { const strata::core::OnDevice on(df2.device()); ready = cudaStreamQuery(df2.stream()) == cudaSuccess; }
+            return ready ? finish_draft_ov() : true;
+#else
+            return true;
+#endif
+        };
         int win_cap = o.spec;   // the widest window the VRAM allows (lowered on an out-of-memory capture, see below)
         while ((int64_t) produced.size() < max_new) {
             const Clock::time_point t0 = Clock::now();
             bool dfr_lookup = false;
             int dfr_T = 0, dfr_match = 0;
+            if (!finish_draft_ov()) { std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }   // STRATA_DRAFT_OVERLAP: the drafts are read below (window choice / proposal); nothing touches the drafter before this
 #if defined(STRATA_HAVE_DFLASH2)
             if (df2_deferred) {   // the draft this round skipped for a long lookup match: the lookup if the policy takes it, else the draft now (same taps, same rows)
                 df2_deferred = false;
@@ -27052,6 +27182,7 @@ int main(int argc, char** argv) {
             const bool drafted = !draft_on || (int64_t) produced.size() >= max_new || draft_next(T, a);
 #if defined(STRATA_HAVE_DFLASH2) && !defined(STRATA_USE_HIP) && !defined(__HIPCC__) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
             if (ubtree_mode > 0 && ubtree_mode != 4 && use_df2 && initial_round && drafted && draft_on) {
+                if (draft_ov_pending && !finish_draft_ov()) { if (adapt_thr.joinable()) adapt_thr.join(); std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }   // the latch reads dprob
                 const double e0 = strata::spec::UbTreeRegimeGate::expected_linear_al(
                     dprob.data(), std::min<int>((int) drafts.size(), strata::core::Dflash2Drafter::kDrafts));
                 const bool keep_tree = ub_gate.latch_round0(e0, 3.60);
@@ -27062,13 +27193,14 @@ int main(int argc, char** argv) {
             }
 #endif
             if (adapt_thr.joinable()) adapt_thr.join();
-            if (!adapt_ok) return 1;
+            if (!adapt_ok) { (void) finish_draft_ov(); return 1; }   // leave the drafter synced on the way out (best effort)
             if (!drafted) {
                 std::fprintf(stderr, "strata generate: %s\n", err.c_str());
                 return 1;
             }
             x = outv[(size_t) a];
             p += a + 1;
+            if (!try_finish_draft_ov()) { std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }   // done already: finish free, so round_ms keeps the draft in it
             const double round_ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             total_ms += round_ms;
             if (ubtree_mode > 0 && !g_deterministic && !policy.fixed() && timed_round && !from_sfx && round_ms > 0.5 && round_ms < 15.0) {
@@ -27100,6 +27232,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: position %lld, %lld tokens, %lld rounds\n", (long long) p,
                              (long long) produced.size(), (long long) rounds);
         }
+        if (!finish_draft_ov()) { std::fprintf(stderr, "strata generate: %s\n", err.c_str()); return 1; }   // STRATA_DRAFT_OVERLAP: no exit reads an in-flight draft
         // the last commit (set_commit_async) before anything reads the session again
         if (!ver.wait_commit(err)) {
             std::fprintf(stderr, "strata generate: %s\n", err.c_str());
