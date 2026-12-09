@@ -141,7 +141,7 @@ def test_jp_permutations():
         assert np.allclose(xr, x, atol=1e-5), kind
 
 
-def _write_st(path, tensors):
+def _write_st(path, tensors, meta=None):
     """tensors: name -> (dtype_str, np_array) minimal safetensors writer."""
     header = {}
     off = 0
@@ -151,6 +151,8 @@ def _write_st(path, tensors):
         header[name] = {"dtype": dt, "shape": list(arr.shape), "data_offsets": [off, off + len(raw)]}
         blobs.append(raw)
         off += len(raw)
+    if meta:
+        header["__metadata__"] = dict(meta)
     hj = json.dumps(header).encode()
     hj += b" " * ((8 - (8 + len(hj)) % 8) % 8)
     with open(path, "wb") as f:
@@ -234,55 +236,98 @@ def test_pack_writer_synthetic():
 
 
 def test_reconstruct_tiny():
+    # End-to-end reconstruct on HF-named adapters (bugs B1-B4) + fb_s1 stub (B5).
     d = pathlib.Path(tempfile.mkdtemp())
     rng = np.random.default_rng(9)
     bf = lambda a: C.f32_to_bf16(a.astype(np.float32))
     gate = rng.standard_normal((2, 4, 16)).astype(np.float32) * 0.05
-    alpha_hf = rng.standard_normal((32, 16)).astype(np.float32) * 0.05
+    up = rng.standard_normal((2, 4, 16)).astype(np.float32) * 0.05
+    qkv_hf = rng.standard_normal((64, 8)).astype(np.float32) * 0.05
+    lm = rng.standard_normal((8, 16)).astype(np.float32) * 0.05
     embd = rng.standard_normal((8, 16)).astype(np.float32)
+    p = "model.language_model.layers.1."
     hf = d / "hf"
     hf.mkdir()
     _write_st(hf / "model.safetensors", {
-        "model.language_model.layers.1.mlp.experts.gate_proj": ("BF16", bf(gate)),
-        "model.language_model.layers.1.linear_attn.in_proj_a.weight": ("BF16", bf(alpha_hf)),
+        (p + "mlp.experts.gate_proj"): ("BF16", bf(gate)),
+        (p + "mlp.experts.up_proj"): ("BF16", bf(up)),
+        (p + "linear_attn.in_proj_qkv.weight"): ("BF16", bf(qkv_hf)),
+        "lm_head.weight": ("BF16", bf(lm)),
         "model.language_model.embed_tokens.weight": ("BF16", bf(embd)),
     })
     ad = d / "adapters"
     ad.mkdir()
-    A1 = rng.standard_normal((2, 16)).astype(np.float32) * 0.01
-    B1 = rng.standard_normal((32, 2)).astype(np.float32) * 0.01
     A2 = rng.standard_normal((2, 16)).astype(np.float32) * 0.01
     B2 = rng.standard_normal((4, 2)).astype(np.float32) * 0.01
+    A1 = rng.standard_normal((2, 8)).astype(np.float32) * 0.01
+    B1 = rng.standard_normal((64, 2)).astype(np.float32) * 0.01
+    Al = rng.standard_normal((3, 16)).astype(np.float32) * 0.01
+    Bl = rng.standard_normal((8, 3)).astype(np.float32) * 0.01
+    S = rng.standard_normal((8, 16)).astype(np.float32) * 0.001
+    q4 = {"q4lora": json.dumps({"alpha": 32.0, "r": 2, "expert_mode": "shared_h",
+                                  "targets": ["experts"], "merge_scale": 1.0})}
     _write_st(ad / "stage01.safetensors", {
-        "blk.1.ssm_alpha.weight.lora_A": ("F32", A1),
-        "blk.1.ssm_alpha.weight.lora_B": ("F32", B1),
-        "blk.1.ssm_alpha.weight.alpha": ("F32", np.array([4.0], dtype=np.float32)),
-        "blk.1.ffn_gate_exps.weight.lora_A": ("F32", A2),
-        "blk.1.ffn_gate_exps.weight.lora_B": ("F32", B2),
-        "blk.1.ffn_gate_exps.weight.alpha": ("F32", np.array([4.0], dtype=np.float32)),
-    })
+        (p + "mlp.experts.gu.lora_A"): ("F32", A2),
+        (p + "mlp.experts.gu.lora_B"): ("F32", B2),
+        (p + "linear_attn.in_proj_qkv.lora_A"): ("F32", A1),
+        (p + "linear_attn.in_proj_qkv.lora_B"): ("F32", B1),
+        "base_model.model.lm_head.lora_A": ("F32", Al),
+        "base_model.model.lm_head.lora_B": ("F32", Bl),
+        "lm_head_style_delta": ("F32", S),
+    }, meta=q4)
     schema = {
         "adapter_key_patterns": {
-            "lora_a": ["{name}.lora_A"], "lora_b": ["{name}.lora_B"], "alpha": ["{name}.alpha"]},
-        "scale_mode": "alpha_over_r", "bake_when": "after_deltas", "bake_edits": []}
+            "lora_a": ["{name}.lora_A"], "lora_b": ["{name}.lora_B"],
+            "alpha": [], "delta": []},
+        "scale_mode": "alpha_over_r", "alpha": 32.0, "bake_when": "before_deltas",
+        "bake_edits": [], "lora_stage_tags": ["stage01"],
+        "lm_head_style_delta_substrings": ["lm_head_style_delta"]}
     (d / "schema.json").write_text(json.dumps(schema))
     out = d / "unbound"
     _run(str(HERE / "reconstruct_bf16_unbound.py"), "--hf-dir", str(hf), "--adapters-dir", str(ad),
          "--schema", str(d / "schema.json"), "--out", str(out))
     rec = C.SafetensorsFile(out / "model.safetensors")
-    gate_out = rec.f32("model.language_model.layers.1.mlp.experts.gate_proj")
-    expect = gate + 2.0 * (B2 @ A2)[None]                     # alpha/r = 2, shared across experts
+    gate_out = rec.f32(p + "mlp.experts.gate_proj")
+    expect = gate + 16.0 * (B2 @ A2)[None]          # B1 HF keys, B4 alpha/r=32/2, shared
     assert np.allclose(gate_out, expect, atol=2e-3), np.abs(gate_out - expect).max()
-    a_out = rec.f32("model.language_model.layers.1.linear_attn.in_proj_a.weight")
-    # GGUF-space: base[JP] + 2*B1@A1, back through INVJP == base + permuted delta
-    expect_a = alpha_hf + (2.0 * (B1 @ A1))[R.INVJP.argsort()] if False else \
-        alpha_hf.copy()
-    gguf = alpha_hf[R.JP] + 2.0 * (B1 @ A1)
-    expect_a = gguf[R.INVJP]
+    up_out = rec.f32(p + "mlp.experts.up_proj")
+    expect_up = up + 16.0 * (B2 @ A2)[None]         # same half-shaped gu adapter
+    assert np.allclose(up_out, expect_up, atol=2e-3), np.abs(up_out - expect_up).max()
+    a_out = rec.f32(p + "linear_attn.in_proj_qkv.weight")
+    # B2: delta permuted to GGUF space before adding -> exact in HF after round-trip
+    expect_a = qkv_hf + 16.0 * (B1 @ A1)
     assert np.allclose(a_out, expect_a, atol=2e-3), np.abs(a_out - expect_a).max()
+    lm_out = rec.f32("lm_head.weight")
+    expect_lm = lm + Bl @ Al + S                    # B3: lm_head UNSCALED + style delta
+    assert np.allclose(lm_out, expect_lm, atol=2e-3), np.abs(lm_out - expect_lm).max()
     src = C.SafetensorsFile(hf / "model.safetensors")
     assert src.raw("model.language_model.embed_tokens.weight") == \
         rec.raw("model.language_model.embed_tokens.weight")  # untargeted: byte-identical
+    # B5 plumbing: stub fast_bake + fake torch (no real torch on this box)
+    kit = d / "kit"
+    kit.mkdir()
+    (kit / "fast_bake.py").write_text(
+        "def basis_for(kind=None, cls=None, **kw):\n"
+        "    return (kind, cls)\n"
+        "def edit_(t, basis, s=None, norm_preserve=False, **kw):\n"
+        "    t *= (1.0 + float(s if s is not None else 0.0))\n"
+        "    return t\n")
+    import types as _types
+    fake_torch = _types.ModuleType("torch")
+    fake_torch.from_numpy = lambda a: a
+    sys.modules["torch"] = fake_torch
+    try:
+        W = np.ones((4, 8), dtype=np.float32)
+        got = R.apply_bake(W, [{"tensor": "blk.10.ssm_out.weight", "op": "fb_s1",
+                                 "s1_kind": "delta", "s1_cls": "attn", "s": 0.5}],
+                           "blk.10.ssm_out.weight", {"bake_kit_dir": str(kit)})
+        assert np.allclose(got, 1.5, atol=1e-6), got
+        assert R._FB_BASIS_CACHE  # basis precomputed + cached via FB.basis_for
+    finally:
+        del sys.modules["torch"]
+        R._FB_BASIS_CACHE.clear()
+        if str(kit) in sys.path:
+            sys.path.remove(str(kit))
 
 
 ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

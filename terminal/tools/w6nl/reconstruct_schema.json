@@ -1,0 +1,573 @@
+{
+  "_comment": "Transcribed 2026-12-09 from work-unbound-lora/gguf_merge_unbound.py + q4lib.py + adapter metadata (coordinator Q1 answers). Drop into /run/media/system/BigDrive/Strata/work-w6nl/ and pass as --schema. Bake s values: null entries auto-read the kit job JSON strength[cls] (s = strength[cls], lsc empty, norm_preserve=false); set s explicitly to override.",
+  "adapter_key_patterns": {
+    "lora_a": [
+      "{name}.lora_A"
+    ],
+    "lora_b": [
+      "{name}.lora_B"
+    ],
+    "alpha": [],
+    "delta": []
+  },
+  "_adapter_keys": "HF module names ({name} = HF adapter stem, bug B1): dense {p}self_attn.{q,k,v,o}_proj.lora_A/B; shared {p}mlp.shared_expert.{gate,up,down}_proj.lora_A/B; experts {p}mlp.experts.gu_A/B -> gate_up_proj (splits [:,:512] gate / [:,512:] up, I=512) and {p}mlp.experts.dn_A/B -> down_proj; GDN {p}linear_attn.in_proj_qkv/in_proj_z/out_proj.lora_A/B; lm_head base_model.model.lm_head.lora_A/B (exact keys, UNSCALED, bug B3); p = model.language_model.layers.{L}.",
+  "scale_mode": "alpha_over_r",
+  "alpha": 32.0,
+  "_alpha": "fallback only: every LoRA stage carries q4lora metadata {alpha: 32.0, r: 16|32 (32 only in stages 02 and 05), expert_mode, targets, merge_scale: 1.0} (bug B4); scale = alpha/r per file.",
+  "merge_scale": 1.0,
+  "bake_when": "before_deltas",
+  "_bake_when": "bake (s1 basis projection, L=10..28 x 4 kinds) runs BEFORE the LoRA deltas; gate/up get NO bake.",
+  "bake_kit_dir": "/run/media/system/BigDrive/Strata/work-w6nl/unbound-kit-backup",
+  "_bake_kit": "/tmp/unbound-kit may vanish on reboot; use the backup path above (bake/, fast_bake.py, q4lib.py).",
+  "lora_stage_tags": [
+    "01",
+    "02",
+    "03",
+    "04",
+    "05",
+    "06",
+    "08",
+    "09"
+  ],
+  "_lora_stage_tags": "LoRA deltas sum over stages 01-06,08,09 in filename order; matched as filename substrings (verify with --inventory). Prefer lora_stage_files (exact names) if bazzite filenames differ.",
+  "lm_head_style_delta_substrings": [
+    "lm_head_style_delta"
+  ],
+  "_lm_head": "lm_head LoRA is UNSCALED raw B@A; the lm_head_style_delta tensor (stage 10 file) is added directly unscaled.",
+  "s1_strength": {},
+  "_s1_strength": "optional explicit {attn: s, mlp: s} overriding kit auto-read.",
+  "bake_edits": [
+    {
+      "tensor": "blk.10.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.10.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.10.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.10.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.11.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.11.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.11.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.11.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.12.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.12.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.12.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.12.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.13.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.13.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.13.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.13.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.14.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.14.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.14.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.14.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.15.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.15.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.15.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.15.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.16.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.16.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.16.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.16.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.17.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.17.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.17.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.17.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.18.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.18.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.18.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.18.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.19.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.19.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.19.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.19.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.20.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.20.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.20.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.20.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.21.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.21.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.21.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.21.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.22.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.22.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.22.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.22.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.23.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.23.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.23.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.23.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.24.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.24.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.24.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.24.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.25.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.25.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.25.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.25.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.26.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.26.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.26.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.26.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.27.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.27.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.27.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.27.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.28.ssm_out.weight",
+      "op": "fb_s1",
+      "s1_kind": "delta",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.28.attn_output.weight",
+      "op": "fb_s1",
+      "s1_kind": "attn",
+      "s1_cls": "attn",
+      "s": null
+    },
+    {
+      "tensor": "blk.28.ffn_down_shexp.weight",
+      "op": "fb_s1",
+      "s1_kind": "shared",
+      "s1_cls": "mlp",
+      "s": null
+    },
+    {
+      "tensor": "blk.28.ffn_down_exps.weight",
+      "op": "fb_s1",
+      "s1_kind": "routed",
+      "s1_cls": "mlp",
+      "s": null
+    }
+  ]
+}

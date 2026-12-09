@@ -2,12 +2,15 @@
 Unbound LoRA delta chain applied in fp32 (coordinator directive; NOT
 Unsloth weights, NOT stock Qwen as final).
 
-Semantics (from the coordinator's facts about work-unbound-lora/
-gguf_merge_unbound.py, the only-on-bazzite script that produced UD-Q6_K_XL
-Unbound by merging adapters stages 01-10 onto GGUF shards in fp32):
+Semantics (verified 2026-12-09 from gguf_merge_unbound.py + q4lib.py +
+adapter metadata on bazzite; transcribed into reconstruct_schema.json):
 
-    dequantise targeted tensors to fp32 -> apply bake edits + summed LoRA
-    deltas (qwen4exp JP head permutations for GDN tensors) -> requantise.
+    bake edits (s1 basis projection, L=10..28 x 4 GGUF kinds) BEFORE
+    deltas, then the summed LoRA deltas (stages 01-06,08,09 in filename
+    order, alpha/r from each file's q4lora metadata; lm_head unscaled)
+    applied in fp32 in GGUF tensor space, with the qwen4exp JP head
+    permutations applied to the DELTAS (perm_qkv/perm_z/perm_out)
+    before W += d.
 
 This script replays that merge starting from the HF BF16 base
 (Qwen/Qwen4-35B-A3B, substrate only) instead of the dequantised GGUF, so
@@ -19,14 +22,13 @@ terminal/tools/qwen4_strata_to_gguf.py, which encodes the same layout
 conversions), deltas are applied per stage in filename order, and the
 result is permuted back to HF layout/names for output.
 
-WHAT THIS SCRIPT CANNOT SEE (flagged, never guessed): the adapter safetensors'
-key schema, the alpha/scale convention, the bake-edit list and whether
-bakes run before or after the deltas, and whether deltas for experts are
-shared or per-expert.  Those live in gguf_merge_unbound.py on bazzite.
-They are transcribed into a schema JSON (see
-reconstruct_schema.example.json); --inventory dumps the adapter tensors
-so the schema can be written from evidence, and apply mode REFUSES to
-run without one.  Coordinator questions are listed in RUNBOOK.md.
+Adapter semantics (key schema, alpha/r source, bake list + order, expert
+delta sharing) were transcribed from the bazzite merge script into
+reconstruct_schema.json (see the transcribing commit).  Apply mode still
+REFUSES to run without a schema; --inventory dumps the adapter tensors
+(+ q4lora alpha/r per stage) and plans GGUF targets from them, so a
+schema can be re-derived from evidence.  Remaining coordinator questions
+are listed in RUNBOOK.md.
 
 Modes:
     --check-only                 verify the HF BF16 base is complete
@@ -214,68 +216,492 @@ def find_key(tensors: dict, templates, gguf_name: str):
     return None
 
 
-def lora_delta(st: C.SafetensorsFile, schema, gguf_name, Wshape):
-    """One stage's delta for a GGUF tensor, fp32, or None if this stage
-    does not target it.  Shape logic supports [N,K] and [E,N,K] bases with
-    shared or per-expert A/B and full-delta tensors; anything else raises."""
-    pats = schema.get("adapter_key_patterns", {})
-    if schema.get("delta_tensors"):
-        dk = find_key(st.tensors, pats.get("delta"), gguf_name)
-        if dk is not None:
-            d = st.f32(dk)
-            if d.shape != tuple(Wshape):
-                raise ValueError("%s in %s: delta shape %s != base %s" % (dk, st.path, d.shape, Wshape))
-            return d
-    ak = find_key(st.tensors, pats.get("lora_a"), gguf_name)
-    bk = find_key(st.tensors, pats.get("lora_b"), gguf_name)
-    if (ak is None) != (bk is None):
-        raise ValueError("%s: stage %s has only one of lora_A/lora_B (%s/%s)" % (gguf_name, st.path, ak, bk))
-    if ak is None:
+# ------------------------------------------- GGUF tensor -> adapter plan ---
+# Verified 2026-12-09 from gguf_merge_unbound.py + q4lib.py + adapter metadata
+# (coordinator Q1 answers).  Adapter LoRA keys use HF module names with prefix
+#   p = "model.language_model.layers.{L}."
+# while the merge (and this script's GGUF-space work) addresses GGUF tensors
+#   "blk.{L}.{rest}.weight".  lora_delta() translates each GGUF tensor to its
+# HF adapter base BEFORE key lookup (bug B1: the blind build looked adapter
+# keys up with GGUF names, which never match).
+#
+# Per-GGUF-rest adapter suffix (appended to p) + slice for the fused gu case.
+# lm_head is special-cased (exact keys, unscaled, bug B3).  Dense GDN
+# (linear_attn.in_proj_qkv / in_proj_z / out_proj) adapters follow the same
+# {p}...lora_A/B pattern; the merge's "attn_qkv_gate" category is our two
+# separate tensors attn_qkv.weight <- in_proj_qkv and attn_gate.weight <-
+# in_proj_z (assumption: one adapter pair per HF module -- --inventory on
+# bazzite shows whether both exist).
+REST_TO_ADAPTER = {
+    "attn_q.weight": ("self_attn.q_proj", None),
+    "attn_k.weight": ("self_attn.k_proj", None),
+    "attn_v.weight": ("self_attn.v_proj", None),
+    "attn_output.weight": ("self_attn.o_proj", None),
+    "ffn_gate_shexp.weight": ("mlp.shared_expert.gate_proj", None),
+    "ffn_up_shexp.weight": ("mlp.shared_expert.up_proj", None),
+    "ffn_down_shexp.weight": ("mlp.shared_expert.down_proj", None),
+    "ffn_gate_exps.weight": ("mlp.experts.gu", "gate"),
+    "ffn_up_exps.weight": ("mlp.experts.gu", "up"),
+    "ffn_down_exps.weight": ("mlp.experts.dn", None),
+    "attn_qkv.weight": ("linear_attn.in_proj_qkv", None),
+    "attn_gate.weight": ("linear_attn.in_proj_z", None),
+    "ssm_out.weight": ("linear_attn.out_proj", None),
+}
+LM_HEAD_A = "base_model.model.lm_head.lora_A"
+LM_HEAD_B = "base_model.model.lm_head.lora_B"
+
+_NOTED = set()
+
+
+def _note_once(key, msg):
+    if key not in _NOTED:
+        _NOTED.add(key)
+        print(msg)
+
+
+def gguf_adapter_info(gguf_name):
+    """(hf_base, slice) for a GGUF tensor's LoRA delta, or None.
+
+    hf_base is the full HF adapter stem (layer prefix included); slice is
+    None, or "gate"/"up" for the two halves of the fused experts.gu delta.
+    "output.weight" (lm_head) maps to the "__lm_head__" sentinel, handled by
+    the caller via LM_HEAD_A/B + style delta (exact keys, unscaled)."""
+    if gguf_name == "output.weight":
+        return ("__lm_head__", None)
+    m = re.match(r"blk\.(\d+)\.(.*)$", gguf_name)
+    if not m:
         return None
-    A, B = st.f32(ak), st.f32(bk)
-    alpha = None
-    alk = find_key(st.tensors, pats.get("alpha"), gguf_name)
-    if alk is not None:
-        alpha = float(st.f32(alk).ravel()[0])
-    elif st.meta.get("lora_alpha"):
-        alpha = float(st.meta["lora_alpha"])
-    elif schema.get("alpha") is not None:
-        alpha = float(schema["alpha"])
-    mode = schema.get("scale_mode", "one")
+    hit = REST_TO_ADAPTER.get(m.group(2))
+    if hit is None:
+        return None
+    suffix, sl = hit
+    return ("model.language_model.layers.%s.%s" % (m.group(1), suffix), sl)
+
+
+def hf_base_to_ggufs(hf_base):
+    """Reverse of gguf_adapter_info, for --inventory planning: HF adapter
+    stem -> [GGUF tensor name(s)].  Layer-scoped (parses layers.{L}); the
+    fused gu stem maps to both gate and up GGUF tensors."""
+    if hf_base in ("base_model.model.lm_head",) or hf_base.endswith(".lm_head"):
+        return ["output.weight"]
+    m = re.match(r"model\.language_model\.layers\.(\d+)\.(.*)$", hf_base)
+    if not m:
+        return []
+    L, suffix = m.group(1), m.group(2)
+    return sorted("blk.%s.%s" % (L, rest) for rest, (sfx, _sl) in REST_TO_ADAPTER.items()
+                    if sfx == suffix)
+
+
+def _stage_q4lora(st, schema):
+    """(alpha, r, meta_dict) for one adapter stage.
+
+    Bug B4: the scale source is the file's q4lora metadata JSON blob (key
+    "q4lora": fields alpha, r, expert_mode, targets, merge_scale), NOT
+    st.meta["lora_alpha"].  Accepts the blob as a JSON string or a dict;
+    falls back to schema alpha (32.0, constant across all 8 LoRA stages)
+    and schema r/r_fallback (None -> rank of A, which must then equal r)."""
+    blob = st.meta.get("q4lora")
+    if blob is not None:
+        if isinstance(blob, str):
+            try:
+                d = json.loads(blob)
+            except json.JSONDecodeError as e:
+                raise ValueError("%s: q4lora metadata is not JSON: %s" % (st.path, e))
+            if not isinstance(d, dict):
+                raise ValueError("%s: q4lora metadata JSON is not an object" % st.path)
+        elif isinstance(blob, dict):
+            d = blob
+        else:
+            raise ValueError("%s: q4lora metadata has unexpected type %s" % (st.path, type(blob)))
+        return (float(d.get("alpha", schema.get("alpha", 32.0))),
+                (int(d["r"]) if d.get("r") is not None
+                 else (int(schema["r"]) if schema.get("r") is not None
+                       else (int(schema["r_fallback"]) if schema.get("r_fallback") is not None else None))),
+                d)
+    alpha = float(schema.get("alpha", 32.0))
+    r = schema.get("r", schema.get("r_fallback"))
+    return alpha, (int(r) if r is not None else None), {}
+
+
+def _infer_rank(A, K, what):
+    if A.ndim == 2:
+        if A.shape[1] == K:
+            return A.shape[0]
+        if A.shape[0] == K:
+            return A.shape[1]
+    elif A.ndim == 3:
+        if A.shape[2] == K:
+            return A.shape[1]
+        if A.shape[1] == K:
+            return A.shape[2]
+    raise ValueError("%s: cannot infer LoRA rank from A %s with K=%d" % (what, A.shape, K))
+
+
+def _compose_2d(A, B, N, K, what):
+    """Shared LoRA delta [N, K] from A/B, either convention."""
+    if A.ndim == 2 and B.ndim == 2:
+        if A.shape[1] == K and B.shape == (N, A.shape[0]):
+            return np.ascontiguousarray(B @ A)
+        if A.shape[0] == K and B.shape == (A.shape[1], N):
+            return np.ascontiguousarray(B.T @ A.T)  # == (A @ B).T
+    raise ValueError("%s: A %s B %s do not compose to [%d, %d]" % (what, A.shape, B.shape, N, K))
+
+
+def _compose_3d(A, B, E, N, K, what):
+    """Per-expert/shared LoRA delta [E, N, K] (expert_mode=shared_h: one side
+    is shared 2D, the other may be per-expert 3D, either K/r convention)."""
+    if A.ndim == 2 and B.ndim == 2:
+        if A.shape[1] == K and B.shape == (N, A.shape[0]):
+            return np.broadcast_to((B @ A)[None], (E, N, K)).copy()
+        if A.shape[0] == K and B.shape == (A.shape[1], N):
+            return np.broadcast_to((B.T @ A.T)[None], (E, N, K)).copy()
+    if A.ndim == 2 and B.ndim == 3:
+        if A.shape[1] == K and B.shape == (E, N, A.shape[0]):
+            return np.einsum("eor,erk->eok", B, np.broadcast_to(A, (E,) + A.shape))
+        if A.shape[0] == K and B.shape[2] == A.shape[1] and B.shape[:2] == (E, N):
+            return np.einsum("eor,kr->eok", B, A)
+    if A.ndim == 3 and B.ndim == 3:
+        if A.shape == (E, A.shape[1], K) and B.shape == (E, N, A.shape[1]):
+            return np.einsum("eor,erk->eok", B, A)
+        if A.shape == (E, K, A.shape[2]) and B.shape == (E, N, A.shape[2]):
+            return np.einsum("ekr,enr->enk", A, B)
+    if A.ndim == 3 and B.ndim == 2:
+        if A.shape == (E, A.shape[1], K) and B.shape == (N, A.shape[1]):
+            return np.einsum("eor,erk->eok", np.broadcast_to(B, (E,) + B.shape), A)
+        if A.shape == (E, K, A.shape[2]) and B.shape == (N, A.shape[2]):
+            return np.einsum("enr,ekr->enk", np.broadcast_to(B, (E, N, B.shape[1])), A)
+    raise ValueError("%s: A %s B %s do not compose to [%d, %d, %d] "
+                     "(shared/per-expert x normal/transposed)" % (what, A.shape, B.shape, E, N, K))
+
+
+def _to_gguf_space(D_hf, kind, gguf_name):
+    """Permute an HF-space delta to GGUF space (bug B2).
+
+    The merge applies perm_qkv/perm_z/perm_out to the DELTA before W += d;
+    hf_to_gguf with the weight's own kind is exactly those permutations
+    (identity for plain kinds).  norm1p (+1 shift) leaves additive deltas
+    unchanged; ssm_a deltas are refused (nonlinear -exp space)."""
+    D = np.ascontiguousarray(D_hf, dtype=np.float32)
+    if kind == "norm1p":
+        return D
+    if kind == "ssm_a":
+        raise ValueError("%s: LoRA deltas in ssm_a (-exp) space are not supported" % gguf_name)
+    return hf_to_gguf(D, kind)
+
+
+def _load_lora_pair(st, schema, hf_base):
+    """(A, B) for one HF adapter base in one stage, or (None, None).
+
+    {name} in the key patterns is the HF base (bug B1)."""
+    pats = schema.get("adapter_key_patterns", {})
+    ak = find_key(st.tensors, pats.get("lora_a"), hf_base)
+    bk = find_key(st.tensors, pats.get("lora_b"), hf_base)
+    if ak is None and bk is None:
+        return None, None
+    if (ak is None) != (bk is None):
+        raise ValueError("stage %s: adapter %s has only one of lora_A/lora_B (%s/%s)"
+                         % (st.path, hf_base, ak, bk))
+    return st.f32(ak), st.f32(bk)
+
+
+def _lora_scale(st, schema, A, K, what, force_unscaled=False):
+    """alpha/r as float32 (bug B3: force_unscaled for lm_head)."""
+    if force_unscaled:
+        return np.float32(1.0)
+    mode = schema.get("scale_mode", "alpha_over_r")
     if mode == "one":
-        scale = 1.0
-    elif alpha is None:
-        raise ValueError("%s: scale_mode %r needs an alpha (schema/adapter/meta)" % (gguf_name, mode))
+        s = 1.0
     elif mode == "alpha_over_r":
-        scale = None  # applied with r below
-    elif mode == "alpha":
-        scale = alpha
+        alpha, r_meta, _q4 = _stage_q4lora(st, schema)
+        r = r_meta if r_meta is not None else _infer_rank(A, K, what)
+        s = alpha / r
     else:
         raise ValueError("unknown scale_mode %r" % mode)
+    return np.float32(s * float(schema.get("merge_scale", 1.0)))
 
-    def finish(D, r):
-        s = (alpha / r) if mode == "alpha_over_r" else scale
-        return (D * np.float32(s)).astype(np.float32)
 
+def _gu_half_delta(st, schema, hf_base, A, B, half_shape, sl, scale):
+    """One gate/up half of the fused experts.gu delta (bug B1).
+
+    The gu adapter is fused [E, 2I, H]; B's output rows decide: 2N -> slice
+    the fused delta, N -> half-shaped adapter composed directly (with a
+    once-only note).  Anything else raises."""
+    E, N, K = half_shape
+    what = "%s %s" % (hf_base, st.path)
+    n_out = B.shape[0] if B.ndim == 2 else (B.shape[1] if B.ndim == 3 else None)
+    if n_out == 2 * N:
+        Df = (_compose_3d(A, B, E, 2 * N, K, what + " [fused]") * scale).astype(np.float32)
+        part = Df[:, :N] if sl == "gate" else Df[:, N:2 * N]
+        return _to_gguf_space(np.ascontiguousarray(part), "plain", hf_base)
+    if n_out == N:
+        _note_once(("gu-half", hf_base),
+                     "%s: gu adapter is half-shaped; composing %s half directly" % (what, sl))
+        D = (_compose_3d(A, B, E, N, K, what + " [half]") * scale).astype(np.float32)
+        return _to_gguf_space(D, "plain", hf_base)
+    raise ValueError("%s: gu B rows %s match neither fused 2N=%d nor half N=%d"
+                     % (what, B.shape, 2 * N, N))
+
+
+def _fused_gu_delta(st, schema, hf_base, E, N2, K):
+    """Full fused experts.gu delta [E, N2, K] for the joint fused path."""
+    A, B = _load_lora_pair(st, schema, hf_base)
+    if A is None:
+        return None
+    scale = _lora_scale(st, schema, A, K, "%s %s [fused gu]" % (hf_base, st.path))
+    D = _compose_3d(A, B, E, N2, K, "%s %s [fused gu]" % (hf_base, st.path))
+    return _to_gguf_space((D * scale).astype(np.float32), "plain", hf_base)
+
+
+def _lm_head_lora_delta(st, schema, Wshape):
+    """lm_head LoRA delta, UNSCALED raw B@A (bug B3)."""
+    ak = schema.get("lm_head_lora_a", LM_HEAD_A)
+    bk = schema.get("lm_head_lora_b", LM_HEAD_B)
+    has_a, has_b = ak in st.tensors, bk in st.tensors
+    if not has_a and not has_b:
+        return None
+    if has_a != has_b:
+        raise ValueError("stage %s has only one of lm_head lora_A/B" % st.path)
+    if len(Wshape) != 2:
+        raise ValueError("output.weight: base shape %s is not 2D" % (Wshape,))
+    A, B = st.f32(ak), st.f32(bk)
+    return _compose_2d(A, B, Wshape[0], Wshape[1],
+                       "lm_head %s" % st.path).astype(np.float32)
+
+
+def output_style_delta(st, schema, Wshape):
+    """The lm_head_style_delta tensor (stage 10 file), added directly
+    unscaled.  Searched in every stage file; only the stage 10 file has it."""
+    subs = schema.get("lm_head_style_delta_substrings", ["lm_head_style_delta"])
+    out = None
+    for name in st.tensors:
+        if any(s in name for s in subs):
+            s = np.asarray(st.f32(name), dtype=np.float32)
+            if s.shape != tuple(Wshape):
+                raise ValueError("%s in %s: style-delta shape %s != base %s"
+                                 % (name, st.path, s.shape, Wshape))
+            out = s if out is None else out + s
+    return out
+
+
+def select_lora_stages(stage_files, schema):
+    """LoRA-bearing stage files in filename order (merge sums 01-06,08,09).
+
+    schema lora_stage_files (exact names) wins; else lora_stage_tags are
+    filename substrings (default tags cover zero-padded stage01..09
+    spellings -- verify with --inventory if the bazzite filenames differ).
+    The style-delta search always scans ALL stage files separately."""
+    if schema.get("lora_stage_files"):
+        want = set(schema["lora_stage_files"])
+        sel = [p for p in stage_files if p.name in want]
+        missing = want - {p.name for p in sel}
+        if missing:
+            raise ValueError("schema lora_stage_files not on disk: %s" % sorted(missing))
+        return sel
+    tags = schema.get("lora_stage_tags")
+    if not tags:
+        _note_once(("lora-stages", "all"),
+                     "warning: schema has no lora_stage_tags/files; using all %d stage files"
+                     % len(stage_files))
+        return list(stage_files)
+    sel = [p for p in stage_files if any(t in p.name for t in tags)]
+    print("LoRA stages (%d of %d files): %s" % (len(sel), len(stage_files), [p.name for p in sel]))
+    return sel
+
+
+def lora_delta(st: C.SafetensorsFile, schema, gguf_name, Wshape):
+    """One stage's GGUF-space delta for a GGUF tensor, fp32, or None.
+
+    Flow (verified against gguf_merge_unbound.py, bugs B1-B4):
+      1. translate the GGUF name to its HF adapter base (B1);
+      2. read A/B by HF names; scale alpha/r from the stage's q4lora
+         metadata JSON (B4), schema alpha=32.0 fallback;
+      3. compose the delta in HF space, permute it to GGUF space with the
+         same hf_to_gguf kind transform as the weights, and return it, so
+         the caller keeps doing Wg += d in GGUF space (B2: the merge
+         permutes perm_qkv/perm_z/perm_out deltas before adding);
+      4. lm_head ("output.weight") is UNSCALED raw B@A (B3; the style
+         delta is added separately by output_style_delta).
+    Wshape is the GGUF-space base shape ([N, K] or [E, N, K])."""
+    info = gguf_adapter_info(gguf_name)
+    if info is None:
+        return None
+    hf_base, sl = info
+    if hf_base == "__lm_head__":
+        return _lm_head_lora_delta(st, schema, Wshape)
+    A, B = _load_lora_pair(st, schema, hf_base)
+    if A is None:
+        if schema.get("delta_tensors"):
+            pats = schema.get("adapter_key_patterns", {})
+            dk = find_key(st.tensors, pats.get("delta"), hf_base)
+            if dk is not None:
+                D = np.asarray(st.f32(dk), dtype=np.float32)
+                if D.shape != tuple(Wshape):
+                    raise ValueError("%s in %s: delta shape %s != base %s"
+                                     % (dk, st.path, D.shape, Wshape))
+                kind = gguf_to_hf(gguf_name)[1]
+                return _to_gguf_space(D, kind, gguf_name)
+        return None
+    kind = gguf_to_hf(gguf_name)[1]  # fail loud on unmappable names
+    if sl in ("gate", "up"):
+        if len(Wshape) != 3:
+            raise ValueError("%s: expert base shape %s is not 3D" % (gguf_name, Wshape))
+        scale = _lora_scale(st, schema, A, Wshape[2], "%s %s" % (hf_base, st.path))
+        return _gu_half_delta(st, schema, hf_base, A, B, tuple(Wshape), sl, scale)
     if len(Wshape) == 2:
         N, K = Wshape
-        if A.ndim == 2 and B.ndim == 2 and A.shape[1] == K and B.shape == (N, A.shape[0]):
-            return finish(B @ A, A.shape[0])
-        if A.ndim == 2 and B.ndim == 2 and A.shape[0] == K and B.shape == (A.shape[1], N):
-            return finish(B.T @ A.T, A.shape[1])
-        raise ValueError("%s: A %s B %s do not compose to %s" % (gguf_name, A.shape, B.shape, Wshape))
-    if len(Wshape) == 3:
+        scale = _lora_scale(st, schema, A, K, "%s %s" % (hf_base, st.path))
+        D = _compose_2d(A, B, N, K, "%s %s" % (hf_base, st.path))
+    elif len(Wshape) == 3:
         E, N, K = Wshape
-        if A.ndim == 2 and B.ndim == 2 and A.shape[1] == K and B.shape == (N, A.shape[0]):
-            return finish((B @ A)[None], A.shape[0])       # shared across experts
-        if A.ndim == 3 and B.ndim == 3 and A.shape == (E, A.shape[1], K) and B.shape == (E, N, A.shape[1]):
-            return finish(np.einsum("eor,erk->eok", B, A), A.shape[1])
-        raise ValueError("%s: A %s B %s do not compose to %s (shared or per-expert expected)" %
-                         (gguf_name, A.shape, B.shape, Wshape))
-    raise ValueError("%s: base shape %s unsupported" % (gguf_name, Wshape))
+        scale = _lora_scale(st, schema, A, K, "%s %s" % (hf_base, st.path))
+        D = _compose_3d(A, B, E, N, K, "%s %s" % (hf_base, st.path))
+    else:
+        raise ValueError("%s: base shape %s unsupported" % (gguf_name, Wshape))
+    return _to_gguf_space((D * scale).astype(np.float32), kind, gguf_name)
 
 
-def apply_bake(W, edits, gguf_name):
+_FB_BASIS_CACHE = {}
+
+
+def _fb_client(schema):
+    """(torch, fast_bake) lazily imported from schema bake_kit_dir (bug B5).
+
+    The kit is the bazzite backup at
+    /run/media/system/BigDrive/Strata/work-w6nl/unbound-kit-backup
+    (bake/, fast_bake.py, q4lib.py); /tmp/unbound-kit may vanish on reboot."""
+    kit = schema.get("bake_kit_dir")
+    if not kit:
+        raise ValueError("fb_s1 bake needs schema bake_kit_dir (unbound-kit-backup path)")
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    try:
+        import torch
+    except ImportError as e:
+        raise SystemExit("fb_s1 bake needs torch (bazzite env): %s" % e)
+    try:
+        import fast_bake as FB
+    except ImportError as e:
+        raise SystemExit("fb_s1 bake needs fast_bake from bake_kit_dir=%s: %s" % (kit, e))
+    return torch, FB
+
+
+def _fb_basis(FB, kind, cls, shape, schema):
+    """Bake basis, computed once per (kind, cls, shape) via FB.basis_for.
+
+    The call is adapted to FB.basis_for's signature by inspection
+    (keyword kind/cls/shape where accepted, else positional (kind, cls));
+    a mismatch raises loudly naming the real signature."""
+    key = (kind, cls, tuple(int(x) for x in shape))
+    if key in _FB_BASIS_CACHE:
+        return _FB_BASIS_CACHE[key]
+    import inspect
+    fn = FB.basis_for
+    if not callable(fn):
+        raise ValueError("fast_bake has no callable basis_for")
+    try:
+        names = set(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        names = set()
+    kw = {}
+    if "kind" in names:
+        kw["kind"] = kind
+    if "cls" in names:
+        kw["cls"] = cls
+    if "shape" in names:
+        kw["shape"] = tuple(int(x) for x in shape)
+    try:
+        basis = fn(**kw) if kw else fn(kind, cls)
+    except TypeError as e:
+        if kw:
+            try:
+                basis = fn(kind, cls)
+            except TypeError:
+                raise ValueError("FB.basis_for call failed for kind=%r cls=%r (tried %r): %s"
+                                 % (kind, cls, kw, e))
+        else:
+            raise ValueError("FB.basis_for(kind, cls) failed for (%r, %r): %s" % (kind, cls, e))
+    _FB_BASIS_CACHE[key] = basis
+    print("fb_s1: basis cached kind=%r cls=%r shape=%s" % (kind, cls, tuple(int(x) for x in shape)))
+    return basis
+
+
+def _fb_strength(entry, schema):
+    """Bake strength s = strength[cls] (lsc empty, norm_preserve=false).
+
+    Entry "s" wins; else schema s1_strength[cls]; else the kit job JSON
+    (bake_job_json path, or bake/*.json under bake_kit_dir) is searched for
+    a strength map.  Otherwise a loud error tells the coordinator to fill s
+    from the kit (strength values live on bazzite, not in this repo)."""
+    if entry.get("s") is not None:
+        return float(entry["s"])
+    cls = entry.get("s1_cls")
+    table = schema.get("s1_strength") or {}
+    if cls in table and table[cls] is not None:
+        return float(table[cls])
+    tried = []
+    cfg = None
+    if schema.get("bake_job_json"):
+        try:
+            cfg = json.loads(pathlib.Path(schema["bake_job_json"]).read_text())
+            tried.append(schema["bake_job_json"])
+        except OSError as e:
+            raise ValueError("schema bake_job_json unreadable: %s" % e)
+    elif schema.get("bake_kit_dir"):
+        kit = pathlib.Path(schema["bake_kit_dir"])
+        for pat in ("bake/*.json", "*.json"):
+            for p in sorted(kit.glob(pat)):
+                try:
+                    d = json.loads(p.read_text())
+                except (OSError, ValueError):
+                    continue
+                tried.append(str(p))
+                if isinstance(d, dict) and isinstance(d.get("strength"), dict):
+                    cfg = d
+                    break
+                if isinstance(d, dict) and cls in d and isinstance(d[cls], (int, float)):
+                    print("fb_s1: strength %s=%s from %s" % (cls, d[cls], p))
+                    return float(d[cls])
+            if cfg is not None:
+                break
+    if isinstance(cfg, dict):
+        st = cfg.get("strength")
+        if isinstance(st, dict) and cls in st:
+            print("fb_s1: strength %s=%s from %s" % (cls, st[cls], tried[-1] if tried else "bake_job_json"))
+            return float(st[cls])
+    raise ValueError("fb_s1 %s has no strength: set entry s (s = strength[%r], lsc empty) or "
+                     "schema s1_strength[%r]; kit files tried: %s"
+                     % (entry.get("tensor"), cls, cls, tried))
+
+
+def _fb_edit_inplace(torch, FB, W, basis, s):
+    """Apply FB.edit_ to fp32 numpy W via a shared torch tensor (in place
+    where W is contiguous float32; otherwise on a contiguous copy that is
+    returned).  The edit_ call is adapted by inspection; norm_preserve=false
+    per the merge (the merge never preserves norms)."""
+    import inspect
+    Wc = np.ascontiguousarray(W, dtype=np.float32)
+    t = torch.from_numpy(Wc)
+    try:
+        names = set(inspect.signature(FB.edit_).parameters)
+    except (TypeError, ValueError):
+        names = set()
+    try:
+        if "norm_preserve" in names:
+            FB.edit_(t, basis, s, norm_preserve=False)
+        elif "s" in names:
+            FB.edit_(t, basis, s=s)
+        else:
+            try:
+                FB.edit_(t, basis, s)
+            except TypeError:
+                FB.edit_(t, basis, s=s)
+    except TypeError as e:
+        raise ValueError("FB.edit_ call failed (basis=%r, s=%r): %s; adapt _fb_edit_inplace "
+                         "to its signature" % (type(basis), s, e))
+    return Wc
+
+
+def apply_bake(W, edits, gguf_name, schema=None):
     for e in edits or []:
         if e.get("tensor") != gguf_name:
             continue
@@ -290,6 +716,15 @@ def apply_bake(W, edits, gguf_name):
             W = np.clip(W, -e["value"], e["value"])
         elif op == "noop_note":
             pass
+        elif op == "fb_s1":
+            # Bug B5: torch basis-projection edit (FB.edit_), bake BEFORE
+            # deltas.  Bases are precomputed once via FB.basis_for and
+            # cached; torch.from_numpy shares memory with our fp32 arrays.
+            if schema is None:
+                raise ValueError("fb_s1 bake for %s needs the schema (bake_kit_dir)" % gguf_name)
+            torch, FB = _fb_client(schema)
+            basis = _fb_basis(FB, e.get("s1_kind"), e.get("s1_cls"), W.shape, schema)
+            W = _fb_edit_inplace(torch, FB, W, basis, _fb_strength(e, schema))
         else:
             raise ValueError("bake edit op %r not implemented (schema %s)" % (op, gguf_name))
     return W
@@ -301,20 +736,38 @@ def inventory(adapters_dir, out_path=None, schema=None, hf_index=None):
     for p in adapter_files(adapters_dir):
         st = C.SafetensorsFile(p)
         tensors = {n: {"shape": t["shape"], "dtype": t["dtype"]} for n, t in sorted(st.tensors.items())}
-        inv["stages"].append({"file": p.name, "metadata": st.meta, "tensors": tensors})
-        print("%s: %d tensors, metadata %s" % (p.name, len(tensors), st.meta))
+        entry = {"file": p.name, "metadata": st.meta, "tensors": tensors}
+        q4 = st.meta.get("q4lora")
+        if q4 is not None:
+            try:
+                entry["q4lora"] = json.loads(q4) if isinstance(q4, str) else q4
+            except json.JSONDecodeError:
+                entry["q4lora"] = {"_unparseable": str(q4)[:200]}
+        inv["stages"].append(entry)
+        print("%s: %d tensors, q4lora=%s" % (p.name, len(tensors), entry.get("q4lora")))
     if schema is not None:
         pats = schema.get("adapter_key_patterns", {})
         planned = {}
         for s in inv["stages"]:
             names = set(s["tensors"])
-            for tmpl_field in ("lora_a", "lora_b", "delta"):
-                for tmpl in pats.get(tmpl_field, []) or []:
-                    pre, post = tmpl.split("{name}", 1) if "{name}" in tmpl else (tmpl, "")
-                    for n in names:
-                        if n.startswith(pre) and n.endswith(post):
-                            g = n[len(pre): len(n) - len(post) if post else len(n)]
-                            planned.setdefault(g, []).append(s["file"])
+            bases = set()
+            for tmpl in pats.get("lora_a", []) or []:
+                pre, post = tmpl.split("{name}", 1) if "{name}" in tmpl else (tmpl, "")
+                for n in names:
+                    if n.startswith(pre) and n.endswith(post):
+                        bases.add(n[len(pre): len(n) - len(post) if post else len(n)])
+            for b in sorted(bases):
+                has_b = find_key(names, pats.get("lora_b"), b) is not None
+                tag = s["file"] + ":" + b + ("" if has_b else ":MISSING-B")
+                for g in hf_base_to_ggufs(b) or ["??:" + b]:
+                    planned.setdefault(g, []).append(tag)
+            for sub in schema.get("lm_head_style_delta_substrings", ["lm_head_style_delta"]):
+                for n in sorted(names):
+                    if sub in n:
+                        planned.setdefault("output.weight", []).append(s["file"] + ":" + n + " (style)")
+        for e in schema.get("bake_edits", []) or []:
+            if e.get("op") != "noop_note":
+                planned.setdefault(e["tensor"], []).append("bake:" + str(e.get("op")))
         inv["planned_targets"] = {k: sorted(set(v)) for k, v in sorted(planned.items())}
         print("planned targeted GGUF tensors: %d" % len(inv["planned_targets"]))
         for g, stages in inv["planned_targets"].items():
@@ -323,7 +776,11 @@ def inventory(adapters_dir, out_path=None, schema=None, hf_index=None):
             except ValueError as e:
                 print("  !! %s: %s" % (g, e))
                 continue
-            print("  %-46s stages=%s -> %s (%s, %s)" % (g, len(stages), hf, kind, sl))
+            print("  %-46s stages=%s -> %s (%s, %s)" % (g, len(set(x.split(":")[0] for x in stages)),
+                                                          hf, kind, sl))
+        sel = [p.name for p in select_lora_stages(adapter_files(adapters_dir), schema)]
+        inv["lora_stage_selection"] = sel
+        print("LoRA stage selection for the delta sum: %s" % sel)
     if out_path:
         pathlib.Path(out_path).write_text(json.dumps(inv, indent=1) + "\n")
         print("wrote %s" % out_path)
@@ -422,22 +879,32 @@ def main() -> int:
         ap.error("apply mode needs --adapters-dir AND --schema (adapter semantics live in gguf_merge_unbound.py; "
                  "run --inventory first and transcribe them - see reconstruct_schema.example.json)")
 
-    # targeted GGUF tensors from the schema patterns over the actual stages
+    # targeted GGUF tensors: HF adapter bases found in the actual stages,
+    # mapped back to GGUF names (bug B1), plus bake-edit tensors.
     stage_files = adapter_files(a.adapters_dir) if a.adapters_dir else []
     stage_objs = [C.SafetensorsFile(p) for p in stage_files]
+    lora_stage_objs = ([s for s in stage_objs if s.path.name in
+                        {p.name for p in select_lora_stages(stage_files, schema)}]
+                       if schema and not a.verify_only else list(stage_objs))
     targets = []
     if schema:
         pats = schema.get("adapter_key_patterns", {})
         all_names = set()
         for st in stage_objs:
             all_names.update(st.tensors)
-        cand = set()
+        hf_bases = set()
         for field in ("lora_a", "lora_b", "delta"):
             for tmpl in pats.get(field, []) or []:
                 pre, post = tmpl.split("{name}", 1) if "{name}" in tmpl else (tmpl, "")
                 for n in all_names:
                     if n.startswith(pre) and n.endswith(post):
-                        cand.add(n[len(pre): len(n) - len(post) if post else len(n)])
+                        hf_bases.add(n[len(pre): len(n) - len(post) if post else len(n)])
+        cand = set()
+        for b in sorted(hf_bases):
+            gs = hf_base_to_ggufs(b)
+            if not gs:
+                print("note: adapter base %s maps to no GGUF tensor (no delta looked up)" % b)
+            cand.update(gs)
         for e in schema.get("bake_edits", []) or []:
             if e.get("op") != "noop_note":
                 cand.add(e["tensor"])
@@ -470,6 +937,46 @@ def main() -> int:
     ud = UDGGUF(a.ud_gguf) if a.ud_gguf else None
     verify_rows = []
 
+    def _is_fused_gu(hf_name, entries):
+        if not hf_name.endswith("mlp.experts.gate_up_proj"):
+            return False
+        return sorted(sl for (_g, _k, sl, _i) in entries) == ["expert_gate", "expert_up"]
+
+    def _process_fused_gu(hf_name, entries, out_arr):
+        """Joint fused experts.gu path: both GGUF halves share one adapter
+        and one fused delta; applying it per half would double-count."""
+        E, N2, K = out_arr.shape
+        if N2 % 2:
+            raise ValueError("%s: fused rows %d not even" % (hf_name, N2))
+        by_role = {"gate" if sl == "expert_gate" else "up": g for (g, _k, sl, _i) in entries}
+        hf_base = hf_name[: -len("gate_up_proj")] + "gu"
+        Wg = np.ascontiguousarray(out_arr, dtype=np.float32)  # plain kind
+        if not a.verify_only:
+            if schema.get("bake_when", "before_deltas") == "before_deltas":
+                for g in by_role.values():
+                    Wg = apply_bake(Wg, schema.get("bake_edits"), g, schema)
+            for stg in lora_stage_objs:
+                Df = _fused_gu_delta(stg, schema, hf_base, E, N2, K)
+                if Df is not None:
+                    Wg = Wg + Df
+            if schema.get("bake_when", "before_deltas") != "before_deltas":
+                for g in by_role.values():
+                    Wg = apply_bake(Wg, schema.get("bake_edits"), g, schema)
+        if ud is not None:
+            for role, (g, part) in (("gate", (by_role["gate"], Wg[:, :N2 // 2])),
+                                    ("up", (by_role["up"], Wg[:, N2 // 2:]))):
+                ref, tname = ud.dequant(g)
+                if ref.shape != part.shape:
+                    raise ValueError("%s: UD GGUF shape %s != reconstructed GGUF-space %s"
+                                     % (g, ref.shape, part.shape))
+                rel = float(np.sqrt(np.mean((part - ref) ** 2))
+                            / max(np.sqrt(np.mean(ref.astype(np.float64) ** 2)), 1e-30))
+                verify_rows.append({"tensor": g, "kind": "targeted", "gguf_type": tname,
+                                    "rel_rms_vs_ud": rel, "tol": a.tol_targeted, "pass": rel <= a.tol_targeted})
+                print("verify %-44s relRMS %.4f (tol %.3f) %s"
+                      % (g, rel, a.tol_targeted, "ok" if rel <= a.tol_targeted else "FAIL"))
+        return Wg.astype(np.float32)
+
     def process_hf_tensor(hf_name):
         """Reconstructed fp32 HF tensor (only targeted ones are called)."""
         shard = index[hf_name]
@@ -477,6 +984,8 @@ def main() -> int:
             C.SafetensorsFile(pathlib.Path(a.out) / shard)
         base = st.f32(hf_name)
         out_arr = base.copy()
+        if _is_fused_gu(hf_name, eff_by_hf[hf_name]):
+            return _process_fused_gu(hf_name, eff_by_hf[hf_name], out_arr)
         for (g, kind, sl, _i) in eff_by_hf[hf_name]:
             # extract this GGUF tensor's HF-space slice
             if sl in ("expert_gate", "expert_up", "expert_down"):
@@ -500,14 +1009,19 @@ def main() -> int:
                 sl_kind = None
             Wg = hf_to_gguf(hf_part, kind)
             if not a.verify_only:
-                if schema.get("bake_when") == "before_deltas":
-                    Wg = apply_bake(Wg, schema.get("bake_edits"), g)
-                for stg in stage_objs:
+                if schema.get("bake_when", "before_deltas") == "before_deltas":
+                    Wg = apply_bake(Wg, schema.get("bake_edits"), g, schema)
+                for stg in lora_stage_objs:
                     d = lora_delta(stg, schema, g, Wg.shape)
                     if d is not None:
                         Wg = Wg + d
-                if schema.get("bake_when") in (None, "after_deltas"):
-                    Wg = apply_bake(Wg, schema.get("bake_edits"), g)
+                if g == "output.weight":
+                    for stg in stage_objs:
+                        s = output_style_delta(stg, schema, Wg.shape)
+                        if s is not None:
+                            Wg = Wg + s
+                if schema.get("bake_when", "before_deltas") != "before_deltas":
+                    Wg = apply_bake(Wg, schema.get("bake_edits"), g, schema)
             if ud is not None:
                 ref, tname = ud.dequant(g)
                 if ref.shape != Wg.shape:

@@ -20,11 +20,12 @@ as trellis/).
 | file | job |
 |---|---|
 | `w6nl_common.py` | E4M3, FWHT128 (unnormalized), code pack LSB-first, rule=search scales as stored, ladder IO, minimal safetensors reader |
-| `reconstruct_bf16_unbound.py` | stock Qwen BF16 + Unbound LoRA chain (fp32, JP permutations ported) → BF16 Unbound + verification vs UD-Q6_K_XL |
+| `reconstruct_bf16_unbound.py` | stock Qwen BF16 + Unbound LoRA chain (fp32, JP permutations on deltas) → BF16 Unbound + verification vs UD-Q6_K_XL |
 | `grams_convert.py` | STRATA_ACT_DUMP bins → rotated-domain Grams + coverage audit |
 | `fit_w6nl.py` | ladder refit (Lloyd + E4M3 DP) + GPTQ static-group fit → w6 blocks + metrics |
 | `gate0_check.py` | Gate 0 held-out error-energy vs incumbent (≤1.0× total, ≤1.5× band) |
 | `pack_w6nl_pilot.py` | assemble pilot pack (experts.bin + native_experts.txt v6 + ladder), resumable, self-verifying |
+| `reconstruct_schema.json` | bazzite drop-in schema transcribed from `gguf_merge_unbound.py` (HF key map, q4lora alpha/r, 76 fb_s1 bakes, stage tags); `.example.json` documents the format |
 | `test_w6nl_smoke.py` | tiny synthetic CPU tests (no GPU/model needed) |
 | `RUNBOOK.md` | exact bazzite command sequence, budgets, coordinator questions |
 
@@ -38,8 +39,8 @@ Deviations/assumptions flagged for the coordinator (detail in RUNBOOK.md):
 native_experts v6 uses NVFP4-precedent 5-column experts.bin-only lines
 (--with-gguf-offsets contingency; the in-tree engine parser accepts both
 shapes, and its w6nl.hpp byte contract matches w6nl_common.py exactly); Grams are pooled-only at this engine
-revision (own-Gram audit reports 0% by construction; converter/fitter
-already speak the documented per-expert extension naming); ladder
+revision (own-Gram audit reports 0% by construction); ladder
 held-out split is by expert, Gate-0 bands are over the pilot sequence;
-reconstruction delta semantics are schema-gated until
-`gguf_merge_unbound.py` is transcribed (Questions Q1 in RUNBOOK.md).
+adapter semantics are transcribed from the merge script
+(reconstruct_schema.json; HF-keyed lookup, q4lora alpha/r, JP-on-delta,
+unscaled lm_head, fb_s1 bake).

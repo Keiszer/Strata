@@ -1,19 +1,22 @@
 {
-  "_comment": "EXAMPLE ONLY - transcribe gguf_merge_unbound.py semantics here before applying. reconstruct_bf16_unbound.py refuses to merge without a schema. Fill from `--inventory` output + the bazzite merge script, then rename to reconstruct_schema.json.",
-  "_adapter_key_patterns": "Templates with {name} = GGUF tensor name, tried in order. Confirm against the inventory: common gguf/PEFT forms are listed; keep ONLY the forms the adapters actually use, in the merge script's lookup order.",
+  "_comment": "FORMAT EXAMPLE for reconstruct_bf16_unbound.py --schema (see reconstruct_schema.json for the real bazzite transcription). {name} in key patterns is the HF adapter stem (bug B1), e.g. model.language_model.layers.3.self_attn.q_proj or model.language_model.layers.3.mlp.experts.gu. Scale = alpha/r from each stage file's q4lora metadata JSON (bug B4); lm_head is UNSCALED (bug B3); bake entries use op fb_s1 with s = strength[cls] (bug B5).",
   "adapter_key_patterns": {
     "lora_a": ["{name}.lora_A"],
     "lora_b": ["{name}.lora_B"],
-    "alpha": ["{name}.alpha"],
+    "alpha": [],
     "delta": []
   },
-  "_scale_mode": "one | alpha | alpha_over_r. gguf_merge_unbound.py's scaling must be transcribed EXACTLY (llama.cpp LoRA convention is alpha/r applied... confirm in the script, including whether alpha is a per-tensor tensor, a per-file constant, or safetensors metadata).",
   "scale_mode": "alpha_over_r",
-  "alpha": null,
-  "_bake_when": "before_deltas | after_deltas - the order gguf_merge_unbound.py applied its bake edits relative to the summed LoRA deltas. One of the coordinator questions in RUNBOOK.md.",
-  "bake_when": "after_deltas",
-  "_bake_edits": "Transcribe every non-LoRA value edit the merge script makes, in GGUF tensor space. Implemented ops: scale, add, set, clamp_abs, noop_note. NOTE: the 1+w norm stores and -exp(A_log) transforms are NOT bake edits - they are GGUF<->HF layout conversions already handled by reconstruct_bf16_unbound.py's mapping table. Unknown ops raise; add them to apply_bake() if the merge script does something else.",
-  "bake_edits": [],
-  "_delta_shapes": "Supported: base [N,K] with A[r,K] B[N,r] (or transposed convention, shape-detected); base [E,N,K] with shared A[r,K] B[N,r], per-expert A[E,r,K] B[E,N,r], or a full {name}.delta tensor if delta_tensors is true. Anything else raises loudly - extend lora_delta() from the merge script if needed.",
-  "delta_tensors": false
+  "alpha": 32.0,
+  "merge_scale": 1.0,
+  "bake_when": "before_deltas",
+  "bake_kit_dir": "/run/media/system/BigDrive/Strata/work-w6nl/unbound-kit-backup",
+  "lora_stage_tags": ["01", "02", "03", "04", "05", "06", "08", "09"],
+  "lm_head_lora_a": "base_model.model.lm_head.lora_A",
+  "lm_head_lora_b": "base_model.model.lm_head.lora_B",
+  "lm_head_style_delta_substrings": ["lm_head_style_delta"],
+  "s1_strength": {},
+  "bake_edits": [
+    {"tensor": "blk.10.ssm_out.weight", "op": "fb_s1", "s1_kind": "delta", "s1_cls": "attn", "s": null}
+  ]
 }

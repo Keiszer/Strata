@@ -43,18 +43,28 @@ python3 terminal/tools/w6nl/reconstruct_bf16_unbound.py \
 
 (`--download` in the script does the same via `snapshot_download` if you prefer.)
 
-## 2. Adapter inventory → schema (needs coordinator input — see Questions)
+## 2. Adapter inventory → schema (Q1 answered; verify, don't transcribe)
 
 ```bash
+cp terminal/tools/w6nl/reconstruct_schema.json $W/reconstruct_schema.json
 python3 terminal/tools/w6nl/reconstruct_bf16_unbound.py --inventory \
     --adapters-dir $BIG/work-unbound-lora/adapters \
+    --schema $W/reconstruct_schema.json \
     --inventory-out $W/adapter_inventory.json
 ```
 
-Transcribe `gguf_merge_unbound.py` into `$W/reconstruct_schema.json`
-(start from `reconstruct_schema.example.json` beside the script): adapter
-key patterns, alpha/scale convention, bake edits + order, delta tensor
-forms. The script refuses to merge without the schema. **Do not guess these.**
+Check the inventory output before merging: every stage file lists its
+`q4lora` blob (expect alpha 32.0, r 16 — 32 only in stages 02 and 05);
+`planned_targets` should name the dense self_attn q/k/v/o, shared
+gate/up/down, experts gu/dn (+ GDN in_proj_qkv/in_proj_z/out_proj where
+present), lm_head, and the 76 bake entries (L=10..28 x ssm_out,
+attn_output, ffn_down_shexp, ffn_down_exps); `lora_stage_selection`
+must be stages 01-06,08,09. If bazzite stage filenames don't contain the
+`lora_stage_tags` substrings, set `lora_stage_files` (exact names) in the
+schema copy. Bake strengths (`s`): null entries auto-read the kit job
+JSON `strength[cls]` under `bake_kit_dir` (the unbound-kit-backup path);
+if auto-read fails the error names the files it tried — set entry `s`
+explicitly (= strength[cls], lsc empty) and rerun.
 
 ## 3. Reconstruct BF16 Unbound + verify
 
@@ -181,13 +191,27 @@ production pack/GGUF are untouched.
 
 ## Coordinator questions (blockers/confirmations, in order)
 
-- **Q1 (reconstruction):** paste/attach `gguf_merge_unbound.py` (or answer
-  from it): adapter safetensors key schema (lora_A/B naming, alpha storage),
-  scale convention (`alpha/r`? folded?), bake-edit list + before/after
-  deltas, stage file naming/order, expert delta sharing (shared A/B vs
-  per-expert), and any tensor renames/splits the merge performs. Until
-  then `reconstruct_bf16_unbound.py` runs `--inventory` only and refuses
-  to apply.
+- **Q1 (reconstruction): RESOLVED 2026-12-09** from `gguf_merge_unbound.py`
+  + `q4lib.py` + adapter metadata; transcribed into the committed
+  `terminal/tools/w6nl/reconstruct_schema.json` (copy to `$W/` and pass as
+  `--schema`):
+  - adapter keys are HF names (`model.language_model.layers.{L}.` +
+    `self_attn.{q,k,v,o}_proj` / `mlp.shared_expert.{gate,up,down}_proj` /
+    `mlp.experts.gu`→gate_up_proj (split [:,:512] gate / [:,512:] up,
+    I=512) / `mlp.experts.dn`→down_proj, each + `.lora_A/B`; lm_head is
+    `base_model.model.lm_head.lora_A/B` (exact, UNSCALED) plus the
+    `lm_head_style_delta` tensor in the stage-10 file (added unscaled);
+  - scale `alpha/r` from each file's `q4lora` metadata JSON (all stages
+    alpha=32.0, r=16 or 32 — 32 only in stages 02 and 05; merge_scale=1.0);
+    the script translates GGUF→HF base before key lookup (old blind-build
+    bug), permutes DELTAS with the weight's JP kind before `W += d`
+    (perm_qkv/perm_z/perm_out), and exempts lm_head from scaling;
+  - bake BEFORE deltas, 76 entries (L=10..28 × ssm_out→(delta,attn),
+    attn_output→(attn,attn), ffn_down_shexp→(shared,mlp),
+    ffn_down_exps→(routed,mlp)), op `fb_s1` = torch `FB.edit_` via
+    `fast_bake` from `bake_kit_dir` (unbound-kit-backup; bases cached via
+    `FB.basis_for`), s=strength[cls], norm_preserve=false; gate/up get NO
+    bake; LoRA deltas sum over stages 01-06,08,09 in filename order.
 - **Q2 (engine contract):** `native_experts.txt` v6 column shape — this
   writer emits the NVFP4-precedent 5 columns (`layer gu d offset blob`,
   packed in `experts.bin`). The engine slice in this tree
