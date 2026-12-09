@@ -133,6 +133,8 @@ inline const char* gguf_type_name(uint32_t t) {
         return "TQP6";
     case 149:
         return "TQP7";
+    case 150:   // pack-local w6nl codebook experts (quant/w6nl.hpp); not a GGUF type
+        return "W6NL";
     default:
         return "?";
     }

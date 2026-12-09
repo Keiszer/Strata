@@ -700,6 +700,83 @@ __device__ __forceinline__ float ue4m3_to_f32_half(uint8_t x) {
     return exp == 0 ? (float) man * 0.0009765625f : __uint_as_float(((exp + 119u) << 23) | (man << 20));
 }
 
+// ---------------------------------------------------------------- w6nl (type 150, quant/w6nl.hpp)
+// The pack ladder lives in device globals, uploaded once at startup (w6nl_ladder_upload) and read by every
+// w6nl kernel here; the host entry points refuse a w6nl launch before it is uploaded, so a zero table can
+// never silently produce zeros.  (Slice 1 is single-pack/single-ladder per process, like the layout.)
+__device__ float g_w6nl_ladder[64];
+__device__ int g_w6nl_ladder_ready = 0;
+// Full E4M3 decode (sign included; ue4m3_to_f32_half above is the unsigned halved NVFP4 form).  The NaN
+// encoding (exp 15, man 7) decodes to 0, mirroring quant::e4m3_decode_full.
+__device__ __forceinline__ float w6_e4m3_full(uint8_t b) {
+    const uint8_t x = b & 0x7Fu;
+    if (x == 0x7Fu) return 0.0f;
+    const uint32_t exp = (x >> 3) & 0xF, man = x & 0x7;
+    const float v = exp == 0 ? (float) man * 0x1p-9f : __uint_as_float(((exp + 120u) << 23) | (man << 20));
+    return (b & 0x80u) ? -v : v;
+}
+// Round-to-nearest-even E4M3 encode clamped to +-448 - quant::e4m3_encode in quant/w6nl.hpp, mirrored.
+__device__ __forceinline__ uint8_t w6_e4m3_encode(float v) {
+    if (!(v == v) || v == 0.0f) return 0;
+    const uint8_t sign = v < 0.0f ? (uint8_t) 0x80u : (uint8_t) 0;
+    const float a = v < 0.0f ? -v : v;
+    if (a >= 448.0f) return (uint8_t) (sign | 0x7Eu);
+    int e = 0;
+    const float sig = frexpf(a, &e);
+    int biased = (e - 1) + 7;
+    if (biased >= 1) {
+        int mi = (int) nearbyintf((2.0f * sig - 1.0f) * 8.0f);
+        if (mi == 8) {
+            mi = 0;
+            ++biased;
+        }
+        if (biased > 15) return (uint8_t) (sign | 0x7Eu);
+        if (biased == 15 && mi > 6) mi = 6;
+        return (uint8_t) (sign | (uint8_t) (biased << 3) | (uint8_t) mi);
+    }
+    int code = (int) nearbyintf(a * 512.0f);
+    code = code < 0 ? 0 : code > 8 ? 8 : code;
+    return (uint8_t) (sign | (uint8_t) code);
+}
+// The rotated-E4M3 activation block (144 bytes): must match quant::W6ActBlock byte for byte.
+struct W6DevAct {
+    uint8_t q[128];
+    float scale;
+    uint8_t pad[12];
+};
+static_assert(sizeof(W6DevAct) == 144, "w6 activation block must match 4 q8_1 blocks");
+__device__ __forceinline__ int w6_code_at(const uint8_t* codes, int64_t k) {
+    const int64_t bit = k * 6;
+    const int by = (int) (bit >> 3), sh = (int) (bit & 7);
+    return (int) (((uint32_t) codes[by] >> sh) | ((uint32_t) codes[by + 1] << (8 - sh))) & 0x3F;
+}
+__device__ __forceinline__ float w6_weight_at(const uint8_t* row, int64_t k, int64_t n) {
+    return g_w6nl_ladder[w6_code_at(row, k)] * w6_e4m3_full(row[(n * 6) / 8 + (k >> 6)]) * 0x1p-13f;
+}
+// One Fmt call (32 values of the 128-block kbx, sub-chunk iqs) against the rotated-E4M3 activations at y
+// (row_dot has already offset y to this 128-block: 4 q8_1 blocks).  nb (128-blocks per row) is what locates
+// the scale region after the codes - Fmt::dot does not receive it, which is why row_dot routes 150 here
+// directly and Fmt<150>::dot (nb=0) is unreachable.  Sequential over its 32 values; the warp-level order is
+// row_dot's (lane-strided calls + warp_sum), as for every format.
+__device__ __forceinline__ float vec_dot_w6nl(const void* __restrict__ vbq, const block_q8_1* __restrict__ y,
+                                               int kbx, int iqs, int nb) {
+    if (nb <= 0) return 0.0f;   // Fmt<150>::dot's unreachable sentinel (see above)
+    const uint8_t* row = (const uint8_t*) vbq;
+    const int64_t n = (int64_t) nb * 128;
+    const uint8_t* scales = row + (n * 6) / 8;
+    const int k0 = kbx * 128 + iqs * 32;
+    const float wsc = w6_e4m3_full(scales[k0 >> 6]) * 0x1p-13f;   // the group scale (exact 2^-13 fold)
+    const W6DevAct* blk = (const W6DevAct*) y;
+    const float asc = blk->scale;
+    float sum = 0.0f;
+#pragma unroll
+    for (int j = 0; j < 32; ++j) {
+        const float aval = w6_e4m3_full(blk->q[iqs * 32 + j]) * asc;
+        sum += (g_w6nl_ladder[w6_code_at(row, k0 + j)] * wsc) * aval;
+    }
+    return sum;
+}
+
 // One call = two sub-blocks (32 values); `bq8_1` is the block's first q8_1 block (two per 64 values).
 __device__ __forceinline__ float vec_dot_nvfp4_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
                                                     const int& kbx, const int& iqs) {
@@ -954,20 +1031,32 @@ STRATA_TQP_FMT(147)
 STRATA_TQP_FMT(148)
 STRATA_TQP_FMT(149)
 #undef STRATA_TQP_FMT
+// w6nl (150): 128-value blocks (the FWHT/activation width), 4 calls of 32.  Its dot needs the row length to
+// find the scale region, so row_dot routes 150 to vec_dot_w6nl with nb; this dot is never called (nb=0).
+#ifdef STRATA_W6NL_EXPERTS
+template<> struct Fmt<150> { static constexpr int qk = 128, ipb = 4, step = 1;
+    __device__ static float dot(const void* v, const block_q8_1* y, int kbx, int iqs) { return vec_dot_w6nl(v, y, kbx, iqs, 0); } };
+#endif
 
 // The formats of each role, one list each so a type cannot be in one switch and missing from another.  Every
 // entry is a kernel template for each CUDA architecture of the build, hence two lists rather than one.
-#ifdef STRATA_Q6K_EXPERTS   // opt-in build (-DSTRATA_Q6K_EXPERTS=ON): one more instance per kernel, loaded at start
-#define STRATA_GU_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(14) X(6) X(2) X(3) X(8) X(40) X(144) X(145) X(147) X(148) X(149)
+// w6nl's entry is orthogonal to the Q6K gate below (never nested): STRATA_W6NL_EXPERTS alone decides it.
+#ifdef STRATA_W6NL_EXPERTS
+#define STRATA_W6NL_FMT(X) X(150)
 #else
-#define STRATA_GU_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(6) X(2) X(3) X(8) X(40) X(144) X(145) X(147) X(148) X(149)
+#define STRATA_W6NL_FMT(X)
+#endif
+#ifdef STRATA_Q6K_EXPERTS   // opt-in build (-DSTRATA_Q6K_EXPERTS=ON): one more instance per kernel, loaded at start
+#define STRATA_GU_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(14) X(6) X(2) X(3) X(8) X(40) X(144) X(145) X(147) X(148) X(149) STRATA_W6NL_FMT(X)
+#else
+#define STRATA_GU_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(6) X(2) X(3) X(8) X(40) X(144) X(145) X(147) X(148) X(149) STRATA_W6NL_FMT(X)
 #endif
 // Q5_K / Q6_K downs: Qwen3.6-35B-A3B (FF 512, whole 256-blocks per row); Flash-Next's FF 640 never selects them
 // Q4_K / IQ3_XXS / IQ3_S / Q3_K / Q2_K as well: Unsloth UD-* and heretic down experts
 #ifdef STRATA_Q6K_EXPERTS
-#define STRATA_D_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(7) X(6) X(10) X(11) X(12) X(2) X(3) X(8) X(13) X(14) X(40) X(144) X(146) X(147) X(148) X(149)
+#define STRATA_D_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(7) X(6) X(10) X(11) X(12) X(2) X(3) X(8) X(13) X(14) X(40) X(144) X(146) X(147) X(148) X(149) STRATA_W6NL_FMT(X)
 #else
-#define STRATA_D_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(7) X(6) X(10) X(11) X(12) X(2) X(3) X(8) X(13) X(40) X(144) X(146) X(147) X(148) X(149)
+#define STRATA_D_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(7) X(6) X(10) X(11) X(12) X(2) X(3) X(8) X(13) X(40) X(144) X(146) X(147) X(148) X(149) STRATA_W6NL_FMT(X)
 #endif
 #define STRATA_MMVQ_FMTS(X) X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) X(29) X(42) X(10) X(11) X(12) X(13) X(7) X(6) X(2) X(3) X(8) X(40) X(144) X(145) X(146) X(147) X(148) X(149)
 template<> struct Fmt<40> { static constexpr int qk = 64, ipb = 2, step = 4;     // NVFP4: 2 calls of 32 values
@@ -980,13 +1069,21 @@ __device__ __forceinline__ float warp_sum(float v) {
 }
 
 // One row against one q8_1 activation, the whole warp: call k = (block, part) is lane-strided.
+// w6nl (150) is routed here with nb: its scale region sits after the row's codes, which Fmt::dot cannot
+// locate from (kbx, iqs) alone.  Every other caller of Fmt<T>::dot (the AMD/fused/sub-warp kernels) guards
+// 150 out by type list, and mmvq_kernel - the other row_dot caller - reaches 150 only through iq_mmvq,
+// whose switch does not list it (refused there).
 template<int TY>
 __device__ __forceinline__ float row_dot(const uint8_t* row, const block_q8_1* x, int nb, int lane) {
     using F = Fmt<TY>;
     float s = 0.0f;
     for (int k = lane; k < nb * F::ipb; k += 32) {
         const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
-        s += F::dot(row, x + kbx * (F::qk / 32), kbx, iqs);
+        if constexpr (TY == 150) {
+            s += vec_dot_w6nl(row, x + kbx * (F::qk / 32), kbx, iqs, nb);
+        } else {
+            s += F::dot(row, x + kbx * (F::qk / 32), kbx, iqs);
+        }
     }
     return warp_sum(s);
 }
@@ -3874,8 +3971,40 @@ __device__ void dq_tqp(const void* vx, int64_t ibs, dst_t* yy, int tid) {
     }
 }
 
+// w6nl dequantizers (prompt FP16 fallback): dedicated kernels, not dq_dispatch - a w6nl row's scales sit
+// after ALL its codes, so a 256-value chunk needs the row length, which dq_dispatch's (ibs, tid) contract
+// does not carry.  Same 32-thread/256-value mapping as dequant_gu_kernel / dequant_flat_kernel.
+template<typename dst_t>
+__global__ void w6_dequant_gu_kernel(const uint8_t* __restrict__ gate, const uint8_t* __restrict__ up,
+                                     int64_t per_row, int64_t cols, dst_t* __restrict__ y) {
+    const int64_t i = blockIdx.x, parity = blockIdx.y;
+    const int64_t r = i / per_row, c = i % per_row;
+    const int64_t rb = cols * 6 / 8 + cols / 64;
+    const uint8_t* row = (parity ? up : gate) + r * rb;
+    dst_t* dst = y + ((2 * r + parity) * per_row + c) * 256;
+    for (int64_t idx = threadIdx.x; idx < 256; idx += 32) {
+        const int64_t k = c * 256 + idx;
+        dst[idx] = cvt<dst_t>(w6_weight_at(row, k, cols));
+    }
+}
+template<typename dst_t>
+__global__ void w6_dequant_rows_kernel(const uint8_t* __restrict__ src, int64_t cols, dst_t* __restrict__ y,
+                                       const float* __restrict__ scale) {
+    const int64_t chunks = cols / 256;
+    const int64_t i = blockIdx.x, r = i / chunks, c = i % chunks;
+    const int64_t rb = cols * 6 / 8 + cols / 64;
+    const uint8_t* row = src + r * rb;
+    dst_t* dst = y + i * 256;
+    const float sc = scale != nullptr ? ld_f32_u((const uint8_t*) scale) : 1.0f;   // NVFP4 s_down on a mixed blob
+    for (int64_t idx = threadIdx.x; idx < 256; idx += 32) {
+        const int64_t k = c * 256 + idx;
+        dst[idx] = cvt<dst_t>(w6_weight_at(row, k, cols) * sc);
+    }
+}
+
 // Every type below must also be in is_iq() (BF16: embed_type_supported): the host entry points refuse the others,
-// so the default is unreachable.
+// so the default is unreachable.  (w6nl/150 is not here: iq_dequant_gu_f16 branches to w6_dequant_gu_kernel
+// and the flat entries refuse it - its chunks need the row length, above.)
 template<typename dst_t>
 __device__ __forceinline__ void dq_dispatch(int ty, const void* vx, int64_t ibs, dst_t* y, int tid) {
     switch (ty) {
@@ -3946,12 +4075,19 @@ __global__ void dequant_gu_kernel(int ty, const void* __restrict__ gate, const v
 
 // the types dq_dispatch dequantizes
 bool is_iq(int t) {
-    return t == 16 || t == 17 || t == 18 || t == 19 || t == 20 || t == 21 || t == 22 || t == 23 || t == 29 || t == 42 || t == 10 || t == 11 ||
+    if (t == 16 || t == 17 || t == 18 || t == 19 || t == 20 || t == 21 || t == 22 || t == 23 || t == 29 || t == 42 || t == 10 || t == 11)
+        return true;
 #ifdef STRATA_Q6K_EXPERTS
-           t == 12 || t == 13 || t == 14 || t == 7 || t == 6 || t == 2 || t == 3 || t == 8 || t == 40 || t == 144 || t == 145 || t == 146 || t == 147 || t == 148 || t == 149;
+    if (t == 12 || t == 13 || t == 14) return true;
 #else
-           t == 12 || t == 13 || t == 7 || t == 6 || t == 2 || t == 3 || t == 8 || t == 40 || t == 144 || t == 145 || t == 146 || t == 147 || t == 148 || t == 149;
+    if (t == 12 || t == 13) return true;
 #endif
+    if (t == 7 || t == 6 || t == 2 || t == 3 || t == 8 || t == 40 || t == 144 || t == 145 || t == 146 || t == 147 || t == 148 || t == 149)
+        return true;
+#ifdef STRATA_W6NL_EXPERTS   // orthogonal to the Q6K gate above: w6nl kernels are built (or not) on their own switch
+    if (t == 150) return true;
+#endif
+    return false;
 }
 // values per block of the types the grouped expert kernels take (0 = none)
 int gu_qk(int t) {
@@ -5950,8 +6086,9 @@ void iq_set_old_kernels(bool old) { g_old_kernels = old; }
 bool iq_old_kernels() { return g_old_kernels; }
 
 bool iq_supported(int t) noexcept { return is_iq(t); }
-// BF16 and Q6_K: embedding only (dq_dispatch has them; no expert or prompt-path kernels take them)
-bool embed_type_supported(int t) noexcept { return is_iq(t) || t == 30 || t == 14; }
+// BF16 (30), Q6_K (14): embedding only (dq_dispatch has them; no expert or prompt-path kernels take them).
+// w6nl (150) is an expert format only: its rows are codebook+scale regions, not embeddable blocks.
+bool embed_type_supported(int t) noexcept { return (is_iq(t) && t != 150) || t == 30 || t == 14; }
 
 size_t iq_row_bytes(int t, int64_t n) noexcept {
     switch (t) {
@@ -5983,6 +6120,9 @@ size_t iq_row_bytes(int t, int64_t n) noexcept {
         case 147: return (size_t) (n / 128) * sizeof(block_tqp5);
         case 148: return (size_t) (n / 128) * sizeof(block_tqp6);
         case 149: return (size_t) (n / 128) * sizeof(block_tqp7);
+#ifdef STRATA_W6NL_EXPERTS
+        case 150: return (size_t) (n * 6 / 8) + (size_t) (n / 64);   // codes then E4M3 scales (quant/w6nl.hpp)
+#endif
         default: return 0;
     }
 }
@@ -5993,6 +6133,76 @@ void quantize_q8_1_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y,
     launch_pdl(quantize_q8_1_kernel, dim3((unsigned) ((n + 255) / 256)), dim3(256), 0, (cudaStream_t) stream,
                x, (block_q8_1*) y, n);
     check("quantize_q8_1_rows");
+}
+
+// w6nl activations: FWHT128 (unnormalized) in shared memory, then per-128-block E4M3 with scale amax/448 -
+// quant::quantize_w6a_e4m3 in quant/w6nl.hpp, mirrored (the parity harness memcmps the two byte for byte).
+// One block per 128 values; rows are a whole number of blocks, so a flat chunk index never straddles a row.
+__global__ void __launch_bounds__(128) quantize_w6nl_act_kernel(const float* __restrict__ x, W6DevAct* __restrict__ y) {
+    __shared__ float buf[128];
+    __shared__ float red[4];
+    __shared__ float s_amax;
+    const int chunk = blockIdx.x, i = threadIdx.x;
+    buf[i] = x[(int64_t) chunk * 128 + i];
+    for (int len = 1; len < 128; len <<= 1) {
+        __syncthreads();
+        if ((i & len) == 0) {
+            const float a = buf[i], c = buf[i + len];
+            buf[i] = a + c;
+            buf[i + len] = a - c;
+        }
+    }
+    __syncthreads();
+    float a = fabsf(buf[i]);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) a = fmaxf(a, __shfl_xor_sync(0xffffffffu, a, o));
+    if ((i & 31) == 0) red[i >> 5] = a;
+    __syncthreads();
+    if (i == 0) s_amax = fmaxf(fmaxf(red[0], red[1]), fmaxf(red[2], red[3]));
+    __syncthreads();
+    const float scale = s_amax / 448.0f;
+    y[chunk].q[i] = scale > 0.0f ? w6_e4m3_encode(buf[i] / scale) : (uint8_t) 0;
+    if (i == 0) {
+        y[chunk].scale = scale;
+        for (int j = 0; j < 12; ++j) y[chunk].pad[j] = 0;
+    }
+}
+
+void quantize_w6nl_act_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y, void* stream) {
+    const int64_t chunks = n_rows * (n_cols / 128);
+    if (chunks <= 0 || n_cols % 128 != 0) {
+        if (chunks > 0 || n_rows > 0) std::fprintf(stderr, "quantize_w6nl_act_rows: n_cols %lld is not a whole number of 128-blocks\n", (long long) n_cols);
+        return;
+    }
+    quantize_w6nl_act_kernel<<<(unsigned) chunks, 128, 0, (cudaStream_t) stream>>>(x, (W6DevAct*) y);
+    check("quantize_w6nl_act_rows");
+}
+
+static bool g_w6nl_ladder_uploaded_flag = false;
+
+bool w6nl_ladder_uploaded() noexcept { return g_w6nl_ladder_uploaded_flag; }
+
+// Uploads the pack ladder to the device globals above on every visible device (the peer/remote cards read
+// the same symbol).  Call at setup, not inside a graph capture; the launch path never touches this.
+bool w6nl_ladder_upload(const float* host64) {
+    if (host64 == nullptr) return false;
+    int cur = 0, ndev = 0;
+    cudaGetDevice(&cur);
+    if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev <= 0) {
+        (void) cudaGetLastError();
+        return false;
+    }
+    bool ok = true;
+    for (int d = 0; d < ndev; ++d) {
+        cudaSetDevice(d);
+        const int one = 1;
+        ok = cudaMemcpyToSymbol(g_w6nl_ladder, host64, 64 * sizeof(float)) == cudaSuccess && ok;
+        ok = cudaMemcpyToSymbol(g_w6nl_ladder_ready, &one, sizeof(int)) == cudaSuccess && ok;
+    }
+    cudaSetDevice(cur);
+    (void) cudaGetLastError();
+    if (ok) g_w6nl_ladder_uploaded_flag = true;
+    return ok;
 }
 
 void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream) {
@@ -6010,6 +6220,10 @@ void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n
 }
 
 void iq_dequant_f16(int t, const void* src, int64_t n, uint16_t* dst, void* stream, const float* scale) {
+    if (t == 150) {   // w6nl chunks need the row length: the flat entry cannot serve it (see iq_dequant_w6nl_f16)
+        std::fprintf(stderr, "iq_dequant_f16: w6nl needs row geometry (use iq_dequant_w6nl_f16/f32)\n");
+        std::exit(1);
+    }
     if (n % 256 != 0 || !is_iq(t)) { std::fprintf(stderr, "iq_dequant_f16: bad arguments\n"); std::exit(1); }
     dequant_flat_kernel<__half><<<(unsigned) (n / 256), 32, 0, (cudaStream_t) stream>>>(t, src, (__half*) dst, scale);
     check("iq_dequant_f16");
@@ -6035,6 +6249,10 @@ void iq_embed_rows(int t, const void* table, size_t row_bytes, const int32_t* to
 }
 
 void iq_dequant_f32(int t, const void* src, int64_t n, float* dst, void* stream) {
+    if (t == 150) {
+        std::fprintf(stderr, "iq_dequant_f32: w6nl needs row geometry (use iq_dequant_w6nl_f32)\n");
+        std::exit(1);
+    }
     if (n % 256 != 0 || !embed_type_supported(t)) { std::fprintf(stderr, "iq_dequant_f32: bad arguments\n"); std::exit(1); }
     dequant_flat_kernel<float><<<(unsigned) (n / 256), 32, 0, (cudaStream_t) stream>>>(t, src, dst, nullptr);
     check("iq_dequant_f32");
@@ -6044,10 +6262,45 @@ void iq_dequant_gu_f16(int t, const void* gate, const void* up, int64_t n_ff, in
                        const float* tail) {
     // checked like the other entry points: an unknown type used to leave `dst` unwritten, a wrong prompt and no error
     if (n_embd % 256 != 0 || !is_iq(t)) { std::fprintf(stderr, "iq_dequant_gu_f16: type %d / %lld\n", t, (long long) n_embd); std::exit(1); }
+    if (t == 150) {   // w6nl: the dedicated kernel (its scale region follows the codes - see w6_dequant_gu_kernel)
+        if (!w6nl_ladder_uploaded()) {
+            std::fprintf(stderr, "iq_dequant_gu_f16: w6nl ladder not uploaded (call w6nl_ladder_upload at setup)\n");
+            std::exit(1);
+        }
+        const int64_t per_row = n_embd / 256;
+        w6_dequant_gu_kernel<__half><<<dim3((unsigned) (n_ff * per_row), 2), 32, 0, (cudaStream_t) stream>>>(
+            (const uint8_t*) gate, (const uint8_t*) up, per_row, n_embd, (__half*) dst);
+        check("iq_dequant_gu_f16 (w6nl)");
+        return;
+    }
     const int64_t per_row = n_embd / 256;
     dequant_gu_kernel<<<dim3((unsigned) (n_ff * per_row), 2), 32, 0, (cudaStream_t) stream>>>(t, gate, up, per_row,
                                                                                            (__half*) dst, tail);
     check("iq_dequant_gu_f16");
+}
+
+// w6nl flat dequant with explicit row geometry (the prompt path's down projection; iq_dequant_f16/f32 refuse
+// type 150 because a flat value count does not locate the per-row scale regions).
+void iq_dequant_w6nl_f16(const void* src, int64_t rows, int64_t cols, uint16_t* dst, void* stream, const float* scale) {
+    if (cols % 256 != 0 || rows <= 0 || !w6nl_ladder_uploaded()) {
+        std::fprintf(stderr, "iq_dequant_w6nl_f16: bad arguments (cols %lld, ladder uploaded %d)\n", (long long) cols,
+                     (int) w6nl_ladder_uploaded());
+        std::exit(1);
+    }
+    w6_dequant_rows_kernel<__half><<<(unsigned) (rows * (cols / 256)), 32, 0, (cudaStream_t) stream>>>(
+        (const uint8_t*) src, cols, (__half*) dst, scale);
+    check("iq_dequant_w6nl_f16");
+}
+
+void iq_dequant_w6nl_f32(const void* src, int64_t rows, int64_t cols, float* dst, void* stream, const float* scale) {
+    if (cols % 256 != 0 || rows <= 0 || !w6nl_ladder_uploaded()) {
+        std::fprintf(stderr, "iq_dequant_w6nl_f32: bad arguments (cols %lld, ladder uploaded %d)\n", (long long) cols,
+                     (int) w6nl_ladder_uploaded());
+        std::exit(1);
+    }
+    w6_dequant_rows_kernel<float><<<(unsigned) (rows * (cols / 256)), 32, 0, (cudaStream_t) stream>>>(
+        (const uint8_t*) src, cols, dst, scale);
+    check("iq_dequant_w6nl_f32");
 }
 
 // A bad block is a pack or caller error (expert_layout_load already refuses a block that does not divide the expert
@@ -6087,6 +6340,23 @@ void hadamard_rows_f16(uint16_t* x, int64_t rows, int64_t width, int block, cons
                                                                 width, signs, 1.0f / std::sqrt((float) block));
     }
     check("hadamard_rows_f16");
+}
+
+// w6nl's rotation for the prompt FP16 path: the same butterfly kernel at scale 1 (no 1/sqrt(128), no signs -
+// quant/w6nl.hpp).  In place on fp16 storage, butterflies in float, like hadamard_rows_f16.
+void w6nl_fwht128_rows_f16(uint16_t* x, int64_t rows, int64_t width, void* stream) {
+    if (rows <= 0) return;
+    if (width % 128 != 0) {
+        std::fprintf(stderr, "w6nl_fwht128_rows_f16: width %lld is not a whole number of 128-blocks\n", (long long) width);
+        std::exit(1);
+    }
+    for (int64_t r0 = 0; r0 < rows; r0 += kHadamardMaxRows) {
+        const int64_t n = std::min<int64_t>(kHadamardMaxRows, rows - r0);
+        hadamard_rows_kernel<__half><<<dim3((unsigned) (width / 128), (unsigned) n), 128, 128 * sizeof(float),
+                                       (cudaStream_t) stream>>>((const __half*) x + r0 * width, (__half*) x + r0 * width,
+                                                                width, nullptr, 1.0f);
+    }
+    check("w6nl_fwht128_rows_f16");
 }
 
 const float* hadamard_device_signs(const float* host, int width) {
@@ -7634,6 +7904,10 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
                            int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
                            int64_t grid_groups) {
     if (cap_groups <= 0 || cap_entries <= 0) return;
+    if ((L.gu_type == 150 || L.d_type == 150) && !w6nl_ladder_uploaded()) {   // w6nl kernels read the uploaded device ladder
+        std::fprintf(stderr, "native_expert_grouped: w6nl experts but no ladder uploaded (call w6nl_ladder_upload at setup)\n");
+        std::exit(1);
+    }
     strata::dispatch::kernel(strata::dispatch::kExpert, 0, L.gu_type, (int) L.n_embd, (int) L.n_ff, L.d_type);   // BW-MEASURE: one grouped expert call
     if (L.n_ff % 32 != 0) { std::fprintf(stderr, "native_expert_grouped: n_ff %lld\n", (long long) L.n_ff); std::exit(1); }
     // Blackwell sm_120/sm_121 Tensor Core NVFP4 grouped verify (T >= 2, cap_entries > 10):
@@ -7776,7 +8050,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #endif
 #endif
 #if STRATA_EXP_LAYOUTS
-    const bool fused_gu = w64_tc_gu_done || (!nib_layout(L) && L.had_block == 0 && em0 == 8 && L.n_embd <= 4096 &&
+    const bool fused_gu = w64_tc_gu_done || (!nib_layout(L) && L.d_type != 150 && L.had_block == 0 && em0 == 8 && L.n_embd <= 4096 &&
                           ((kExpLds16 && L.gu_type == 16) || L.gu_type == 17 || L.gu_type == 18 || L.gu_type == 19 || L.gu_type == 20 ||
                            L.gu_type == 21 || L.gu_type == 22 || L.gu_type == 23 || L.gu_type == 29 || L.gu_type == 42 ||
                            L.gu_type == 8 || L.gu_type == 10 || L.gu_type == 11 || L.gu_type == 12 || L.gu_type == 13 ||
@@ -7886,7 +8160,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #else
     const bool gs_layout = true;
 #endif
-    if (gs_layout && !nib_layout(L) && g_exp_phase == 0 && !v1 && gu_swiglu_on() && !(expdec_mode() && !g_old_kernels && expdec_gu_ok(L))) {
+    if (gs_layout && !nib_layout(L) && L.d_type != 150 && g_exp_phase == 0 && !v1 && gu_swiglu_on() && !(expdec_mode() && !g_old_kernels && expdec_gu_ok(L))) {
         switch (L.gu_type) {
 #define STRATA_GS(T) case T: gs_done = launch_gu_swiglu<T>(L, gy, s, grp_ptr, grp_start, n_groups, ent_tok, X, hq); break;
             STRATA_GU_FMTS(STRATA_GS)
@@ -7965,12 +8239,17 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #else
     const bool sw_v1 = v1;
 #endif
-    // APR: Hadamard-folded down weights take the rotated h, so h exists as floats first (the separate passes)
-    if (sw_v1 || L.had_block > 0) {
+    // APR: Hadamard-folded down weights take the rotated h, so h exists as floats first (the separate passes).
+    // w6nl down takes the same separate passes (its activation is the rotated E4M3 image, quantized below into
+    // the same hq scratch - 144 bytes a 128 block, exactly the q8_1 size).
+    if (sw_v1 || L.had_block > 0 || L.d_type == 150) {
         swiglu_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, h, nh);
         if (L.had_block > 0)   // APR: the down weights are Hadamard-folded, so is their input (in place, every entry row)
             hadamard_rows(h, h, cap_entries, L.n_ff, L.had_block, L.d_signs, s);
-        quantize_q8_1_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(h, hq, nh);
+        if (L.d_type == 150)
+            quantize_w6nl_act_rows(h, cap_entries, L.n_ff, hq, s);
+        else
+            quantize_q8_1_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(h, hq, nh);
     } else {
         swiglu_q8_1_entries_kernel<<<(unsigned) ((nh + 255) / 256), 256, 0, s>>>(gate, up, grp_start, n_groups,
                                                                                 (int) L.n_ff, hq);
@@ -8613,6 +8892,7 @@ bool w2_on() {
 
 bool gemm_iq_f16_grouped(int ty, const void* W, size_t expert_bytes, int n_out, int K, const void* X, int ldx,
                          const int32_t* bounds, int n_experts, int max_rows, float* Y, int ldy, void* stream) {
+    if (ty == 150) return false;   // w6nl: no WK-256 dq path (its chunks need the row length); the prompt FP16 path takes it instead
     if (n_out % WG_BN != 0 || n_experts <= 0 || max_rows <= 0 || ldy % 4 != 0) return false;
     {   // the tiles are tensor-core kernels: a pre-Volta card has no body for them (the sm_60 pass compiles them empty)
         int cur = 0, major = 0;

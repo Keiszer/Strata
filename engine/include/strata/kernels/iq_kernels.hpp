@@ -22,6 +22,16 @@ size_t iq_row_bytes(int ggml_type, int64_t n) noexcept;
 /// q8_1 blocks for `n_rows` rows of `n_cols` floats (n_cols a multiple of 32): y is n_rows * n_cols/32 blocks.
 void quantize_q8_1_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y, void* stream);
 
+/// w6nl (150) activations: FWHT128-rotate each row (unnormalized, quant/w6nl.hpp), then E4M3 per 128-block
+/// (scale amax/448).  y is n_rows * n_cols/128 blocks of 144 bytes - exactly the q8_1 byte count, so the
+/// grouped kernels' activation buffers and scratch serve both.  n_cols must be a multiple of 128.
+void quantize_w6nl_act_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y, void* stream);
+/// Uploads the pack's 64-entry w6nl ladder to the device globals on every visible device.  Call at setup
+/// (before any w6nl grouped/dequant launch), never inside a graph capture; false when there is no device.
+bool w6nl_ladder_upload(const float* host64);
+/// Whether w6nl_ladder_upload has succeeded in this process (the grouped/dequant entries refuse before it).
+bool w6nl_ladder_uploaded() noexcept;
+
 /// y[c][r] = W[r] . x[c] for `ncols` columns of q8_1 activations (x stride n_in/32 blocks per column).
 void iq_mmvq(int ggml_type, const void* w, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream);
 
@@ -39,6 +49,10 @@ void iq_embed_rows(int ggml_type, const void* table, size_t row_bytes, const int
 /// the up weights would sit near 1e-8, deep in FP16's subnormals).
 void iq_dequant_gu_f16(int ggml_type, const void* gate, const void* up, int64_t n_ff, int64_t n_embd, uint16_t* dst,
                        void* stream, const float* tail = nullptr);
+/// w6nl flat dequant with explicit row geometry (iq_dequant_f16/f32 refuse type 150: a flat value count does
+/// not locate the per-row scale regions).  `rows` x `cols` values at `src` (cols a multiple of 256).
+void iq_dequant_w6nl_f16(const void* src, int64_t rows, int64_t cols, uint16_t* dst, void* stream, const float* scale = nullptr);
+void iq_dequant_w6nl_f32(const void* src, int64_t rows, int64_t cols, float* dst, void* stream, const float* scale = nullptr);
 
 /// The layout of one native expert blob: [gate rows | up rows | down rows], raw GGUF blocks.
 struct NativeExpertLayout {
@@ -79,6 +93,8 @@ void iq_xmx_grouped(int ty, const uint8_t* const* a, const uint8_t* const* b, co
 /// Grouped experts in the native format: group g's blob at device address grp_ptr[g]; its entries
 /// [grp_start[g], grp_start[g+1]) read token ent_tok[e]'s q8_1 activation (n_embd/32 blocks per token in x_q8_1)
 /// and write row ent_dst[e] of `out` (n_embd floats).  Counts are read on the device.
+/// For a w6nl gate/up (type 150) x_q8_1 instead holds quantize_w6nl_act_rows' rotated-E4M3 blocks (same byte
+/// count); a w6nl down likewise takes its h from that quantizer inside this call.  See quant/w6nl.hpp.
 /// `grid_groups` (1 .. cap_groups; 0 = cap_groups) groups run side by side, a block row each striding over the rest:
 /// a call that usually has few groups or none (the verify window's PCIe share) launches less for the ones it does
 /// not have.  The results do not depend on it.
@@ -166,6 +182,9 @@ void native_expert_set_mode(int mode, int phase);
 /// hadamard_rotate.  The f16 form rotates in place, computing in float.
 void hadamard_rows(const float* x, float* y, int64_t rows, int64_t width, int block, const float* signs, void* stream);
 void hadamard_rows_f16(uint16_t* x, int64_t rows, int64_t width, int block, const float* signs, void* stream);
+/// w6nl's rotation for the prompt FP16 path (in place, fp16 storage): unnormalized FWHT128, no signs
+/// (quant/w6nl.hpp) -NOT hadamard_rows_f16, which scales by 1/sqrt(128).  Width must be a multiple of 128.
+void w6nl_fwht128_rows_f16(uint16_t* x, int64_t rows, int64_t width, void* stream);
 /// A device copy (on the current device) of the host sign vector `host` of `width` signs, made on first use and
 /// kept for the process.  Call it at setup, not inside a CUDA graph capture.  nullptr for a nullptr `host`.
 const float* hadamard_device_signs(const float* host, int width);

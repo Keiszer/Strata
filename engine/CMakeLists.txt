@@ -150,6 +150,13 @@ option(STRATA_Q6K_EXPERTS "Build the Q6_K gate/up grouped expert kernels (UD-Q6_
 if(STRATA_Q6K_EXPERTS)
   add_compile_definitions(STRATA_Q6K_EXPERTS=1)
 endif()
+# w6nl codebook experts (type 150, quant/w6nl.hpp): the grouped GPU kernels + dequantizers.  Orthogonal to
+# STRATA_Q6K_EXPERTS (neither gate nests the other): a mixed pack (w6nl gate/up, Q6_K down) needs both ON.
+# -DSTRATA_W6NL_EXPERTS=OFF refuses v6 w6nl packs cleanly at startup (native_expert_supported).
+option(STRATA_W6NL_EXPERTS "Build the w6nl codebook expert kernels (type 150)" ON)
+if(STRATA_W6NL_EXPERTS)
+  add_compile_definitions(STRATA_W6NL_EXPERTS=1)
+endif()
 if(STRATA_ENABLE_CUDA AND STRATA_ENABLE_HIP AND NOT STRATA_HIP_GFX906)
   message(FATAL_ERROR "STRATA_ENABLE_CUDA and STRATA_ENABLE_HIP are separate backends; enable only one")
 endif()
@@ -893,6 +900,16 @@ if(STRATA_NATIVE_EXPERTS)
       else()   # a pair without GPU kernels (Q6_K gate/up) is refused by native_expert_supported, not run
         add_test(NAME native_expert_parity_refuses_q6_K COMMAND native_expert_parity --synthetic q6_K/q8_0)
         set_tests_properties(native_expert_parity_refuses_q6_K PROPERTIES WILL_FAIL TRUE)
+      endif()
+      # w6nl (150, quant/w6nl.hpp): the pilot pair is w6nl gate/up + Q6_K down; w6nl/w6nl covers the down role
+      if(STRATA_W6NL_EXPERTS)
+        list(APPEND _strata_parity_pairs w6nl/q8_0 w6nl/w6nl)
+        if(STRATA_Q6K_EXPERTS)
+          list(APPEND _strata_parity_pairs w6nl/q6_K)
+        endif()
+      else()   # without the kernels a w6nl pack is refused at startup, not run
+        add_test(NAME native_expert_parity_refuses_w6nl COMMAND native_expert_parity --synthetic w6nl/q8_0)
+        set_tests_properties(native_expert_parity_refuses_w6nl PROPERTIES WILL_FAIL TRUE)
       endif()
       foreach(_pair ${_strata_parity_pairs})
         string(REPLACE "/" "_" _name "${_pair}")
