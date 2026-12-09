@@ -8,7 +8,9 @@
 #include "strata/core/dflash2_attention_mode.hpp"
 #include "strata/kernels/dflash2.hpp"
 
-#if !defined(STRATA_USE_HIP)   // ROCm has no cuda_bf16.h; the HIP build gets the stubs at the end of this file (REVIEW-NV B1)
+#if defined(STRATA_USE_HIP)   // HIP port attempt (Unbound/.strata DFlash2): hip bf16 header
+// HIP port: no <hip/hip_bf16.h> here (its __shfl_*_sync defs clash with hip_compat decls); minimal bf16 shims below
+#elif !defined(STRATA_USE_HIP)
 #include <cuda_bf16.h>
 #endif
 #include <cuda_fp16.h>
@@ -20,14 +22,28 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 
-#if !defined(STRATA_USE_HIP)
+#if 1   // HIP port attempt: enable the CUDA implementation under HIP too (was: !STRATA_USE_HIP, HIP got stubs)
 namespace strata::q4lite {
 namespace {
+
+#if defined(STRATA_USE_HIP)   // HIP port: minimal RN bf16 pack/unpack (only what this file uses)
+struct __nv_bfloat16 { uint16_t u; };
+struct __nv_bfloat162 { uint16_t lo, hi; };
+__host__ __device__ __forceinline__ __nv_bfloat16 __float2bfloat16_rn(float f) {
+    uint32_t u = __float_as_uint(f);
+    u += 0x7FFFu + ((u >> 16) & 1u);
+    return __nv_bfloat16{static_cast<uint16_t>(u >> 16)};
+}
+__host__ __device__ __forceinline__ __nv_bfloat162 __floats2bfloat162_rn(float a, float b) {
+    return __nv_bfloat162{__float2bfloat16_rn(a).u, __float2bfloat16_rn(b).u};
+}
+#endif
 
 namespace K = strata::kernels;
 namespace L = strata::ling32::gpu;
@@ -684,8 +700,13 @@ bool Q4Dflash2::load(const std::string& pack_path, int device, std::string& err)
         err = "q4_dflash2: cudaSetDevice failed";
         return false;
     }
+#if defined(STRATA_USE_HIP)   // HIP port: hipFuncGetAttributes takes const void*
+    hipFuncAttributes fa{};
+    if (hipFuncGetAttributes(&fa, reinterpret_cast<const void*>(k_q4_df2_attn_part_gqa)) != hipSuccess) {
+#else
     cudaFuncAttributes fa{};
     if (cudaFuncGetAttributes(&fa, k_q4_df2_attn_part_gqa) != cudaSuccess) {
+#endif
         (void)cudaGetLastError();
         err = "q4_dflash2: this strata-q4-lite binary has no compiled CUDA image for sm_" +
               std::to_string(dp.major) + std::to_string(dp.minor);
@@ -693,7 +714,7 @@ bool Q4Dflash2::load(const std::string& pack_path, int device, std::string& err)
     }
 
     std::FILE* f = std::fopen(pack_path.c_str(), "rb");
-    if (!f) { err = "q4_dflash2: cannot open " + pack_path; return false; }
+    if (!f) { err = "q4_dflash2: cannot open " + pack_path + " (errno=" + std::to_string(errno) + " " + std::strerror(errno) + ")"; return false; }
     struct Closer { std::FILE* f; ~Closer() { std::fclose(f); } } closer{f};
 
 #if defined(_WIN32)

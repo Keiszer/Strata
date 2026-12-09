@@ -132,7 +132,7 @@ void gates(const GdnShape& s, const GdnWeights& w, const float* a, const float* 
 __global__ void set_keep_kernel(int32_t* keep, int n) { keep[0] = n; }
 void set_keep(GdnScratch& sc, int n, cudaStream_t st) { set_keep_kernel<<<1, 1, 0, st>>>(sc.keep, n); }   // no host copy: nothing synchronises the stream
 
-#if !defined(STRATA_USE_HIP)
+#if 1   // HIP port (Unbound/.strata DFlash2): bw GDN kernels are shfl/FMA-only; enable under HIP
 // Blackwell 16-way single-warp split-CTA GDN recurrence (h_v * 16 = 512 CTAs saturating all 170-188 SMs vs stock's 32 CTAs).
 // Single-warp (32 threads = 8 cols x 4 row-groups) eliminates all __syncthreads() and uses exact warp-shuffle reductions.
 // Each column's arithmetic is 100% bitwise identical to fused_gdn_step_norm / gdn_step_norm_multi.
@@ -878,7 +878,7 @@ bool gdn_verify_tree(const GdnShape& s, const GdnWeights& w, const GdnState& st,
                      const float* qkv, const float* z, const float* a, const float* b, int N,
                      const int32_t* d_parent, const int32_t* d_gdn_save, const int32_t* d_gdn_load,
                      float* y, cudaStream_t stream, std::string& err) {
-#if defined(STRATA_USE_HIP)
+#if 0   // HIP port: gdn_verify_tree impl below (was HIP stub)
     (void)s; (void)w; (void)st; (void)sc; (void)vb; (void)qkv; (void)z; (void)a; (void)b;
     (void)N; (void)d_parent; (void)d_gdn_save; (void)d_gdn_load; (void)y; (void)stream;
     return fail(err, "gdn_verify_tree: CUDA only");
@@ -902,7 +902,7 @@ bool gdn_verify_tree(const GdnShape& s, const GdnWeights& w, const GdnState& st,
 
 bool gdn_commit_tree_dev(const GdnShape& s, const GdnWeights& w, const GdnState& st, GdnScratch& sc, const GdnVerifyBuf& vb,
                          int n, const int32_t* d_win_slots, const int32_t* keep_dev, cudaStream_t stream, std::string& err) {
-#if defined(STRATA_USE_HIP)
+#if 0   // HIP port: gdn_commit_tree_dev impl below (was HIP stub)
     (void)s; (void)w; (void)st; (void)sc; (void)vb; (void)n; (void)d_win_slots; (void)keep_dev; (void)stream;
     return fail(err, "gdn_commit_tree_dev: CUDA only");
 #else
