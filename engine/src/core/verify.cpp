@@ -12,6 +12,7 @@
 #include "strata/core/device_hits_plan.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
+#include "strata/quant/w6nl.hpp"   // w6nl gate/up activations (rotated E4M3)
 #include "strata/core/peer_experts.hpp"
 #include "strata/core/pending_cuda_error.hpp"
 #include "strata/core/window_evict.hpp"
@@ -3567,7 +3568,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
             // STRATA_QFUSE / STRATA_VERIFY_QDEDUP may already have written is of the unrotated input, so a folded layer
             // always rewrites it from the rotated rows (same stream, after the shared expert has read it).
             const auto& f = strata::kernels::cpu::expert_layout().fmt[(size_t) l];
-            if (f.had_gu) {   // nat_xr_ exists: init carved it because this layer is folded (had_gu_any)
+            if (f.gu_type == strata::quant::kW6nlType) {   // w6nl: FWHT128 + rotated E4M3 (its own quantizer, quant/w6nl.hpp); after the shared expert read the q8_1 image above, as the folded rewrite below
+                quantize_w6nl_act_rows(xm, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
+            } else if (f.had_gu) {   // nat_xr_ exists: init carved it because this layer is folded (had_gu_any)
                 hadamard_rows(xm, nat_xr_ + (size_t) tb * N, n, N, f.had_block, had_sx_, cs);
                 quantize_q8_1_rows(nat_xr_ + (size_t) tb * N, n, N, nat_xq_ + (size_t) tb * (N / 32) * 36, cs);
             } else if (!qdedup && !q8_ffn) {

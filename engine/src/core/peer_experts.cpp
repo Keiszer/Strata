@@ -3,6 +3,7 @@
 
 #include "strata/core/device.hpp"   // primary_device() (STRATA_PRIMARY_DEVICE)
 #include "strata/kernels/cpu/expert_layout.hpp"
+#include "strata/quant/w6nl.hpp"   // w6nl gate/up activations (rotated E4M3)
 #include "strata/kernels/cpu/hadamard.hpp"
 #include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -463,7 +464,9 @@ bool PeerExperts::launch_window(int par, int64_t lb, int64_t le, int T, int k, u
         );
 
         const float* cur_x = d_x_m + (size_t) tb * H;
-        if (f.had_gu) {
+        if (f.gu_type == strata::quant::kW6nlType) {   // w6nl: rotated E4M3 (FWHT128 inside the quantizer)
+            strata::kernels::quantize_w6nl_act_rows(cur_x, n, H, d_q8_, s);
+        } else if (f.had_gu) {
             strata::kernels::hadamard_rows(cur_x, d_x_, n, H, f.had_block, d_sx_, s);
             strata::kernels::quantize_q8_1_rows(d_x_, n, H, d_q8_, s);
         } else {
@@ -546,8 +549,12 @@ bool PeerExperts::launch(int64_t layer, const float* x, const int32_t* ids, int6
     if (lay.native) {
         const auto& f = lay.fmt[(size_t) layer];
         // APR: Hadamard-folded gate/up take H (s * x); d_x_ is this device's private copy, rotated in place
-        if (f.had_gu) strata::kernels::hadamard_rows(d_x_, d_x_, n_tok, H, f.had_block, d_sx_, s);
-        strata::kernels::quantize_q8_1_rows(d_x_, n_tok, H, d_q8_, s);
+        if (f.gu_type == strata::quant::kW6nlType)   // w6nl: rotated E4M3 from the unrotated copy
+            strata::kernels::quantize_w6nl_act_rows(d_x_, n_tok, H, d_q8_, s);
+        else {
+            if (f.had_gu) strata::kernels::hadamard_rows(d_x_, d_x_, n_tok, H, f.had_block, d_sx_, s);
+            strata::kernels::quantize_q8_1_rows(d_x_, n_tok, H, d_q8_, s);
+        }
         auto L = strata::kernels::native_expert_layout(f.gu_type, f.d_type, f.n_embd, f.n_ff);
         if (f.had_d) { L.had_block = f.had_block; L.d_signs = d_sh_; }
         strata::kernels::native_expert_grouped(L, dm->ptr, dm->start, dm->count, dm->dst, dm->tok, groups, rows, d_q8_,

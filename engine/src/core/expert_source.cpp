@@ -6243,7 +6243,10 @@ bool shared_arena_pack_hash(const std::string& pack_dir, const std::string& expe
     hash_u64(h, lay.native ? 1 : 0);
 
     const std::filesystem::path pack(pack_dir);
-    for (const char* name : {"manifest.json", "index.txt", "native_experts.txt"}) {
+    // hadamard.txt + w6nl_ladder.bin join the fingerprint: a pack whose rotation signs or codebook ladder
+    // differ at the same sizes must not collide with a shared arena filled from the previous pack.  (This
+    // changes the fingerprint for every pack once: existing arena files are regenerated, never misread.)
+    for (const char* name : {"manifest.json", "index.txt", "native_experts.txt", "hadamard.txt", "w6nl_ladder.bin"}) {
         if (!hash_small_file(pack / name, h, err)) return false;
     }
 

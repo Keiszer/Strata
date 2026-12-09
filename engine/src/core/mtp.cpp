@@ -56,6 +56,7 @@
 #if defined(STRATA_OWN_CPU_QUANT)
 #include "strata/quant/act.hpp"
 #include "strata/quant/dequant.hpp"
+#include "strata/quant/w6nl.hpp"   // a w6nl sidecar's activations (rotated E4M3)
 #define STRATA_MTP_Q4 1
 #elif defined(STRATA_NATIVE_EXPERTS)
 #include "ggml.h"
@@ -1545,7 +1546,10 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
         if (native_experts_) {
             moe_group_resident(ids_, (int) (T * K), (int) K, experts_, (int64_t) expert_layout_.bytes, grp_ptr_,
                                grp_start_, grp_counts_, hit_dst_, hit_slot_, cs);
-            native_quantize_q8_1(mixed_, hit_xq_, (int) N, T, cs);
+            if (expert_layout_.gu_type == strata::quant::kW6nlType)   // a w6nl sidecar: rotated E4M3 activations
+                strata::kernels::quantize_w6nl_act_rows(mixed_, T, N, hit_xq_, cs);
+            else
+                native_quantize_q8_1(mixed_, hit_xq_, (int) N, T, cs);
             native_expert_grouped(expert_layout_, grp_ptr_, grp_start_, grp_counts_, hit_dst_, hit_slot_,
                                   (int64_t) T * K, (int64_t) T * K, hit_xq_, hit_scratch_, parts_, cs);
         } else {

@@ -21,6 +21,7 @@
 #include "strata/prefill/switch_point_rule.hpp"
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/quant/types.hpp"
+#include "strata/quant/w6nl.hpp"   // w6nl (150): rotated-E4M3 activations + FWHT128 FP16 rotation
 #include "strata/prefill/fewrows.hpp"
 #include "strata/prefill/gp100_prompt_default.hpp"
 #if defined(STRATA_HAVE_DFLASH2)
@@ -2168,7 +2169,7 @@ const MmqPlan& mmq_plan() {
             // #420: a tile on every GPU for these shapes (gate+up: 1280 rows, down: N rows), else the FP16 path
             if (!mmq::fits(gt, kFF2) || !mmq::fits(dt, N)) {
                 // pf_wmma: a format dq_dispatch takes (IQ1_M, Q4_K/Q5_K/Q6_K/IQ3_S/IQ4_XS/IQ4_NL down) rides the MMQ grouping, computed by the WMMA tiles only
-                if (pf_wmma() && lay.native && wmma_down_type(dt, kFF) && strata::kernels::iq_row_bytes(gt, N) > 0) {
+                if (pf_wmma() && lay.native && gt != strata::quant::kW6nlType && wmma_down_type(dt, kFF) && strata::kernels::iq_row_bytes(gt, N) > 0) {
                     p.layer[(size_t) l] = 1;
                     p.wmma_only[(size_t) l] = 1;
                     p.any = true;
@@ -6191,6 +6192,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // kernels do not rotate (and have no trellis types), so a folded layer takes MMQ instead
                     const bool had_gu = lay.native && lay.fmt[(size_t) l].had_gu;
                     const bool had_d = lay.native && lay.fmt[(size_t) l].had_d;
+                    // w6nl roles rotate with FWHT128 (unnormalized) inside their own activation step - on the
+                    // FP16 prompt path that is w6nl_fwht128_rows_f16 on the gathered Xs / the SwiGLU Hh below.
+                    const bool w6_gu = lay.native && lay.fmt[(size_t) l].gu_type == strata::quant::kW6nlType;
+                    const bool w6_d = lay.native && lay.fmt[(size_t) l].d_type == strata::quant::kW6nlType;
                     const bool use_mmq = mmq_plan().any && mmq_plan().layer[(size_t) l];
                     // STRATA_EXPERT_NIBBLE=1: a layer whose gate/up experts are 4-bit codes in their slots is gathered
                     // for MMQ as the GGUF blocks rebuilt from them (core::nibble::gather_gguf); every other expert path
@@ -6978,7 +6983,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                         // src_dev, the groups' relative bounds MMQ's own, H into H, the down rows into Dm at the group's rows (the combine is MMQ's).
                         // The staging is the resident groups' (STAGE_GRP slots held until the group's launch).  Not (in a build with MMQ) with a layer the CPU share took experts of (share_own_rule.hpp), nor with a peer,
                         // STRATA_MMQ_DIRECT / _WS, the WMMA tiles, STRATA_PF_GROUP_SCRATCH, NVFP4 tails, Hadamard-folded or nibble layers.
-                        const bool fz_staged = !stream_all && strata::prefill::staged_entry_layer(use_mmq, fused_only, staged_fo_on()) && lay.native && !fused_l && !wmma_l && !had_gu && !had_d && share_keeps_own_kernels(rows_cpu) &&
+                        const bool fz_staged = !stream_all && strata::prefill::staged_entry_layer(use_mmq, fused_only, staged_fo_on()) && lay.native && !fused_l && !wmma_l && !had_gu && !had_d && !w6_gu && !w6_d && share_keeps_own_kernels(rows_cpu) &&
                                                on_peer.empty() && !m.pp && m.group_cap == 0 && (!lay.fmt[(size_t) l].tail_off || fused::native_supported(mmq_gt, mmq_dt)) && ws::mode() == 0 &&   // (an NVFP4 tail: only where the fused kernels take the pair - they apply s_gate / s_up / s_down inside, so the entry needs no row_sd)
                                                !(m.cache && mmq_plan().direct[(size_t) l]) && staged_group_gather() && staged_group_entry_on() &&
                                                MMQ_GROUP <= mmq::kGatherGroupMax && MMQ_GROUP <= fused::kMaxBatch &&
@@ -7117,6 +7122,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             if (wmma_l) {   // FP16 rows (pf_wmma); APR: Hadamard-folded gate/up take H, rotated in fp16 storage as the FP16 path does
                                 gather_rows16(m.mixed_h, m.src_dev, m.Xs, T * K, N, m.cs);
                                 if (had_gu) strata::kernels::hadamard_rows_f16(m.Xs, T * K, N, had_block, had_sx, m.cs);
+                                else if (w6_gu) strata::kernels::w6nl_fwht128_rows_f16(m.Xs, T * K, N, m.cs);
                             } else {
                                 if (had_gu) {
                                     strata::kernels::hadamard_rows(m.mixed, m.Xr, T, N, had_block, had_sx, m.cs);
@@ -7246,6 +7252,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // APR: Hadamard-folded gate/up take H (s * x); Xs is this layer's private gathered copy
                             // (rotated in fp16 storage, fp32 arithmetic: see the down projection's note below)
                             if (had_gu) strata::kernels::hadamard_rows_f16(m.Xs, T * K, N, had_block, had_sx, m.cs);
+                            else if (w6_gu) strata::kernels::w6nl_fwht128_rows_f16(m.Xs, T * K, N, m.cs);   // w6nl: FWHT128, unnormalized
                         }
                         // multi-GPU: the peer's share, enqueued before the primary's own experts so both cards work at once
                         const bool peer_i8 = i8_l && !wmma_l && m.pp && m.pp->compact && m.pp->fr_xq != nullptr && m.pp->i8_rec != nullptr;
@@ -8083,8 +8090,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                         m.fr_xq_rows = T;
                                         fr_q_done = false;
                                     }
-                                    if (!fr_q_done) {   // the layer's T rows as q8_1, once
-                                        strata::kernels::quantize_q8_1_rows(m.mixed, T, N, m.fr_xq, m.cs);
+                                    if (!fr_q_done) {   // the layer's T rows as q8_1, once (w6nl: as rotated E4M3)
+                                        if (f.gu_type == strata::quant::kW6nlType)
+                                            strata::kernels::quantize_w6nl_act_rows(m.mixed, T, N, m.fr_xq, m.cs);
+                                        else
+                                            strata::kernels::quantize_q8_1_rows(m.mixed, T, N, m.fr_xq, m.cs);
                                         fr_q_done = true;
                                     }
                                     uint8_t* rec = m.fr_rec + j * kFewRowsRecBytes;
@@ -8107,8 +8117,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 strata::kernels::iq_dequant_gu_f16(f.gu_type, blob_dev, blob_dev + f.up_off, f.n_ff, f.n_embd,
                                                                    m.dq_gu[q], m.cs,
                                                                    (f.gu_type == kNvfp4 && f.tail_off) ? (const float*) (blob_dev + f.tail_off) : nullptr);
-                                strata::kernels::iq_dequant_f16(f.d_type, blob_dev + f.down_off, f.n_embd * f.n_ff, m.dq_d[q], m.cs,
-                                                                (f.d_type == kNvfp4 && f.tail_off) ? (const float*) (blob_dev + f.tail_off) + 2 : nullptr);
+                                if (f.d_type == strata::quant::kW6nlType)   // w6nl down: row-geometry dequant (tail scale only on a mixed NVFP4 blob)
+                                    strata::kernels::iq_dequant_w6nl_f16(blob_dev + f.down_off, f.n_embd, f.n_ff, m.dq_d[q], m.cs,
+                                                                           f.tail_off ? (const float*) (blob_dev + f.tail_off) + 2 : nullptr);
+                                else
+                                    strata::kernels::iq_dequant_f16(f.d_type, blob_dev + f.down_off, f.n_embd * f.n_ff, m.dq_d[q], m.cs,
+                                                                    (f.d_type == kNvfp4 && f.tail_off) ? (const float*) (blob_dev + f.tail_off) + 2 : nullptr);
                             } else {
                                 blob_dequant_f16(blob_dev, m.dq_gu[q], m.dq_d[q], m.cs);
                             }
@@ -8126,6 +8140,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                             // bounds the fp16 rotation against the float one at relative L1 error < 2e-3.  The
                             // gate/up input (Xs above) is handled the same way.
                             if (had_d) strata::kernels::hadamard_rows_f16(m.Hh + o0 * kFF, ne, kFF, had_block, had_sh, m.cs);
+                            else if (w6_d) strata::kernels::w6nl_fwht128_rows_f16(m.Hh + o0 * kFF, ne, kFF, m.cs);   // w6nl down: FWHT128, unnormalized
                             pt.mark(kPfGemmD, cs);
                             m.gemm.f16(m.Hh + o0 * kFF, m.dq_d[q], m.Dm + o0 * N, ne, N, kFF);
                             return true;
@@ -9723,8 +9738,12 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         strata::kernels::iq_dequant_gu_f16(f.gu_type, blob_dev, blob_dev + f.up_off, f.n_ff, f.n_embd,
                                                            m.dq_gu[dq], cs,
                                                            (f.gu_type == kNvfp4 && f.tail_off) ? (const float*) (blob_dev + f.tail_off) : nullptr);
-                        strata::kernels::iq_dequant_f16(f.d_type, blob_dev + f.down_off, f.n_embd * f.n_ff, m.dq_d[dq], cs,
-                                                        (f.d_type == kNvfp4 && f.tail_off) ? (const float*) (blob_dev + f.tail_off) + 2 : nullptr);
+                        if (f.d_type == strata::quant::kW6nlType)
+                            strata::kernels::iq_dequant_w6nl_f16(blob_dev + f.down_off, f.n_embd, f.n_ff, m.dq_d[dq], cs,
+                                                                   f.tail_off ? (const float*) (blob_dev + f.tail_off) + 2 : nullptr);
+                        else
+                            strata::kernels::iq_dequant_f16(f.d_type, blob_dev + f.down_off, f.n_embd * f.n_ff, m.dq_d[dq], cs,
+                                                            (f.d_type == kNvfp4 && f.tail_off) ? (const float*) (blob_dev + f.tail_off) + 2 : nullptr);
                     } else {
                         blob_dequant_f16(blob_dev, m.dq_gu[dq], m.dq_d[dq], cs);
                     }
@@ -9737,9 +9756,13 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                 // this entry's rows (group-relative offset o): FP16 inputs, gate/up, SwiGLU, down
                 const int64_t o = ents[j].r0 - gp.r0, nr = ents[j].nr;
                 gather_rows16(lb.mixed_h, d_row_tok + ents[j].r0, m.Xs + o * N, nr, N, cs);
+                if (lay.native && lay.fmt[(size_t) l].gu_type == strata::quant::kW6nlType)   // w6nl GU: FWHT128 on this entry's rows
+                    strata::kernels::w6nl_fwht128_rows_f16(m.Xs + o * N, nr, N, cs);
                 pt.mark(kPfGemmGU, cs);
                 m.gemm.f16(m.Xs + o * N, m.dq_gu[dq], m.GU + o * kFF2, nr, kFF2, N);
                 swiglu_interleaved(m.GU + o * kFF2, m.Hh + o * kFF, nr, cs);
+                if (lay.native && lay.fmt[(size_t) l].d_type == strata::quant::kW6nlType)   // w6nl down: FWHT128 on H
+                    strata::kernels::w6nl_fwht128_rows_f16(m.Hh + o * kFF, nr, kFF, cs);
                 pt.mark(kPfGemmD, cs);
                 m.gemm.f16(m.Hh + o * kFF, m.dq_d[dq], m.Dm + o * N, nr, N, kFF);
                 if (j + 1 < gp.j1) continue;

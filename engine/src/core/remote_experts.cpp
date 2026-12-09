@@ -3,6 +3,7 @@
 #include "strata/core/remote_expert_opt.hpp"
 
 #include "strata/kernels/cpu/expert_layout.hpp"
+#include "strata/quant/w6nl.hpp"   // w6nl gate/up activations (rotated E4M3)
 #include "strata/kernels/cpu/hadamard.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/quantize_act.hpp"
@@ -336,7 +337,10 @@ bool RemoteExperts::begin(int64_t layer, const float* x, const int32_t* ids, int
             strata::kernels::hadamard_rows(xe, d_xr_, n_tok, H, fmt.had_block, d_sx_, s);
             xe = d_xr_;
         }
-        strata::kernels::quantize_q8_1_rows(xe, n_tok, H, d_q8_, s);
+        if (fmt.gu_type == strata::quant::kW6nlType)   // w6nl: rotated E4M3 (FWHT128 inside the quantizer)
+            strata::kernels::quantize_w6nl_act_rows(xe, n_tok, H, d_q8_, s);
+        else
+            strata::kernels::quantize_q8_1_rows(xe, n_tok, H, d_q8_, s);
         auto L = strata::kernels::native_expert_layout(fmt.gu_type, fmt.d_type, fmt.n_embd, fmt.n_ff);
         if (fmt.had_d) { L.had_block = fmt.had_block; L.d_signs = d_sh_; }
         strata::kernels::native_expert_grouped(L, d_ptr_, d_start_, d_count_, d_dst_, d_tok_,

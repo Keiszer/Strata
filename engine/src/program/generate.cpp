@@ -90,6 +90,7 @@
 #include "strata/platform/home_cpus.hpp"
 #include "strata/platform/aux_cpus.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
+#include "strata/quant/w6nl.hpp"   // the pack ladder (w6nl_ladder.bin) for the GPU upload below
 #include "strata/kernels/cpu/hadamard.hpp"
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -5873,6 +5874,22 @@ int main(int argc, char** argv) {
             (void) strata::prefill::mmq::supported(f.d_type);
 #endif
         }
+#if !defined(STRATA_GPU_METAL)
+        // w6nl (v6 packs): upload the pack ladder to the device globals every w6nl kernel reads, on every
+        // visible device (the peer/remote cards included).  Before any graph capture; the launch path is clean.
+        if (lay.native) {
+            bool w6 = false;
+            for (const auto& f : lay.fmt) w6 = w6 || f.gu_type == strata::quant::kW6nlType || f.d_type == strata::quant::kW6nlType;
+            if (w6) {
+                const float* ladder = strata::quant::w6nl_ladder();
+                if (ladder == nullptr || !strata::kernels::w6nl_ladder_upload(ladder)) {
+                    std::fprintf(stderr, "strata generate: w6nl pack but the ladder could not be uploaded to the GPU\n");
+                    return 1;
+                }
+                std::fprintf(stderr, "strata generate: w6nl pack: codebook ladder uploaded to the GPU\n");
+            }
+        }
+#endif
 #if !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)
         if (kq_line_pending && lay.native) {
             std::vector<std::pair<int, int>> kq_types;
