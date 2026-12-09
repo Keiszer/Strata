@@ -9,6 +9,7 @@
 #include <cassert>
 
 #include "strata/quant/dequant.hpp"
+#include "strata/quant/w6nl.hpp"
 
 namespace strata::quant {
 namespace {
@@ -631,6 +632,13 @@ void dequant_iq4_xs(const block_iq4_xs* STRATA_RESTRICT x, float* STRATA_RESTRIC
 
 }  // namespace
 
+// w6nl (150): one row is [packed u6 codes][E4M3 scale bytes] (w6nl.hpp), so unlike every block-sequential
+// format above the scales sit after ALL the codes of the row.  The ladder comes from the pack
+// (w6nl_set_ladder); dequant_row refuses the type while none is loaded.
+void dequant_w6nl(const uint8_t* STRATA_RESTRICT x, float* STRATA_RESTRICT y, int64_t k, const float* ladder) {
+    for (int64_t j = 0; j < k; ++j) y[j] = w6nl_weight(x, j, k, ladder);
+}
+
 bool can_dequant(Type t) noexcept {
     switch (t) {
     case Type::Q2_0:
@@ -655,6 +663,7 @@ bool can_dequant(Type t) noexcept {
     case Type::IQ1_M:
     case Type::IQ4_NL:
     case Type::IQ4_XS:
+    case Type::W6NL:   // the format is known; dequant_row still needs the pack ladder loaded (below)
         return true;
         default: return false;
     }
@@ -684,6 +693,12 @@ bool dequant_row(Type t, const void* src, float* dst, int64_t n) {
     case Type::IQ1_M: dequant_iq1_m((const block_iq1_m*) src, dst, n); return true;
     case Type::IQ4_NL: dequant_iq4_nl((const block_iq4_nl*) src, dst, n); return true;
     case Type::IQ4_XS: dequant_iq4_xs((const block_iq4_xs*) src, dst, n); return true;
+    case Type::W6NL: {
+        const float* ladder = w6nl_ladder();
+        if (ladder == nullptr) return false;   // no pack ladder: refuse rather than decode against an invented table
+        dequant_w6nl((const uint8_t*) src, dst, n, ladder);
+        return true;
+    }
         default: return false;
     }
 }

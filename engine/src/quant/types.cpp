@@ -45,6 +45,13 @@ const TypeInfo kTable[] = {
     {Type::TQP5,    "tqp5",    128, 42,                        kQ80,          false, false},
     {Type::TQP6,    "tqp6",    128, 50,                        kQ80,          false, false},
     {Type::TQP7,    "tqp7",    128, 58,                        kQ80,          false, false},
+    // w6nl (150): 64 values a group, 48 code bytes + 1 E4M3 scale byte a group (the row keeps all codes first,
+    // then all scales - the group count is what the table's geometry needs, the layout is w6nl.hpp's).  Its rows
+    // are the pool's own (native_expert.cpp, trellis-style: has_dot false here) and its activation is the
+    // rotated-E4M3 pseudo-type (151), whose row the table sizes at 144 bytes a 128 block.  Neither is a ggml
+    // activation format, so neither is_act (nothing may hand either to a ggml quantizer).
+    {Type::W6NL,   "w6nl",     64,  49,                        Type::W6A_E4M3, false, false},
+    {Type::W6A_E4M3, "w6a_e4m3", 128, 144,                      Type::W6A_E4M3, false, false},
 };
 
 }  // namespace

@@ -13,6 +13,7 @@
 
 #include "registry.hpp"
 #include "strata/quant/dot.hpp"
+#include "strata/quant/w6nl.hpp"
 
 namespace strata::quant {
 namespace generic {
@@ -975,6 +976,17 @@ void dot_iq4_xs_q8_K_generic(int n, float* STRATA_RESTRICT s, const void* STRATA
     *s = sumf;
 }
 
+// w6nl (150) against the rotated-E4M3 activation (151): THE sequential reference (w6nl.hpp's w6nl_dot_row in
+// this -ffp-contract=off TU, so the pool's own rows - which call dot_ref - match it bit for bit).  Registered
+// in the generic table so dot_ref(150) works for the oracle/parity tests; the type table's has_dot stays false
+// (trellis-style), so traits() never hands this kernel to the pool's generic fallback by accident.
+void dot_w6nl_w6a_e4m3_generic(int n, float* STRATA_RESTRICT s, const void* STRATA_RESTRICT vx, const void* STRATA_RESTRICT vy) {
+    assert(n % 64 == 0);
+    const float* ladder = w6nl_ladder();
+    if (ladder == nullptr) { *s = 0.0f; return; }   // native_fmt refuses w6nl without a loaded pack ladder; the self-check's synthetic rows have none
+    *s = w6nl_dot_row((const uint8_t*) vx, vy, n, ladder);
+}
+
 }  // namespace generic
 
 namespace {
@@ -985,7 +997,7 @@ const DotKernel kGeneric[] = {
     ENTRY(NVFP4, Q8_0, nvfp4_q8_0), ENTRY(Q2_K, Q8_K, q2_K_q8_K),   ENTRY(Q3_K, Q8_K, q3_K_q8_K),   ENTRY(Q4_K, Q8_K, q4_K_q8_K),
     ENTRY(Q5_K, Q8_K, q5_K_q8_K),   ENTRY(Q6_K, Q8_K, q6_K_q8_K),   ENTRY(IQ1_S, Q8_K, iq1_s_q8_K),  ENTRY(IQ1_M, Q8_K, iq1_m_q8_K),
     ENTRY(IQ2_XXS, Q8_K, iq2_xxs_q8_K), ENTRY(IQ2_XS, Q8_K, iq2_xs_q8_K), ENTRY(IQ2_S, Q8_K, iq2_s_q8_K), ENTRY(IQ3_XXS, Q8_K, iq3_xxs_q8_K),
-    ENTRY(IQ3_S, Q8_K, iq3_s_q8_K), ENTRY(IQ4_XS, Q8_K, iq4_xs_q8_K),
+    ENTRY(IQ3_S, Q8_K, iq3_s_q8_K), ENTRY(IQ4_XS, Q8_K, iq4_xs_q8_K), ENTRY(W6NL, W6A_E4M3, w6nl_w6a_e4m3),
 };
 #undef ENTRY
 }  // namespace

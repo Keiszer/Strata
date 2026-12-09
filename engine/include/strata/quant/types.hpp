@@ -16,6 +16,10 @@ enum class Type : int32_t {
     IQ1_M = 29, BF16 = 30, MXFP4 = 39, NVFP4 = 40, Q1_0 = 41, Q2_0 = 42,
     // Strata's trellis types (Agention ids): their rows are tq_cpu.hpp's, the table only knows their geometry
     TQ2_T = 144, TQK6 = 145, TQK7 = 146, TQP5 = 147, TQP6 = 148, TQP7 = 149,
+    // w6nl codebook experts (pack-local, slice 1): 64 values a scale group, 49 bytes a group (the row layout is
+    // codes-then-scales, w6nl.hpp); its dot takes the rotated-E4M3 pseudo-type below, never Q8_0/Q8_1/Q8_K.
+    W6NL = 150,
+    W6A_E4M3 = 151,   ///< activation pseudo-type: 128 rotated values a block, 144 bytes (w6nl.hpp)
 };
 
 struct TypeInfo {

@@ -8,6 +8,7 @@
 
 #include "internal.hpp"
 #include "registry.hpp"
+#include "strata/quant/w6nl.hpp"
 
 namespace strata::quant {
 namespace {
@@ -88,6 +89,10 @@ std::vector<uint8_t> make_act(Type act, int n, Rng& r) {
             for (int j = 0; j < QK8_1; ++j) sum += b->qs[j] = q();
             b->d = kH1;
             b->s = fp32_to_fp16((float) sum);
+        } else if (act == Type::W6A_E4M3) {
+            W6ActBlock* b = (W6ActBlock*) (row.data() + i * ti->bytes);
+            b->scale = 0.5f;
+            for (int j = 0; j < kW6ActBlock; ++j) b->q[j] = (uint8_t) q();   // any byte decodes (the NaN pattern to 0)
         } else {
             block_q8_K* b = blk<block_q8_K>(row, i);
             b->d = 1.0f;

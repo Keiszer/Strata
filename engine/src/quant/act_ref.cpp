@@ -5,6 +5,7 @@
 // away from zero (roundf) here; ggml's AVX / AVX2 quantizers round half to even (x86/act_avx*.cpp).  Q8_K is ggml's scalar code on every x86
 // flavour, and its scale is -127/max, not -128/max (the comment in the loop says why): do not "fix" that.
 #include "strata/quant/act.hpp"
+#include "strata/quant/w6nl.hpp"
 
 #include <cassert>
 
@@ -166,9 +167,10 @@ const ActKernel kGenericAct[] = {
     {quantize_q8_0_ref, Type::Q8_0, Arith::Generic, Isa::Scalar, "generic_q8_0"},
     {quantize_q8_1_ref, Type::Q8_1, Arith::Generic, Isa::Scalar, "generic_q8_1"},
     {quantize_q8_K_ref, Type::Q8_K, Arith::Generic, Isa::Scalar, "generic_q8_K"},
+    {quantize_w6a_e4m3_ref, Type::W6A_E4M3, Arith::Generic, Isa::Scalar, "generic_w6a_e4m3"},   // already-rotated input (w6nl.hpp): the pool rotates first
 };
 }  // namespace
 
-ActTable generic_act_table() noexcept { return {kGenericAct, 3}; }
+ActTable generic_act_table() noexcept { return {kGenericAct, (int) (sizeof kGenericAct / sizeof kGenericAct[0])}; }
 
 }  // namespace strata::quant

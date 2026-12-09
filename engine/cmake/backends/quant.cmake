@@ -9,7 +9,7 @@ macro(strata_quant_layer)
   endif()
   set(_sq ${STRATA_QUANT_ROOT})
   set(_strata_quant_srcs ${_sq}/src/quant/types.cpp ${_sq}/src/quant/isa.cpp ${_sq}/src/quant/dispatch.cpp ${_sq}/src/quant/selfcheck.cpp
-                         ${_sq}/src/quant/act_ref.cpp ${_sq}/src/quant/dot_generic.cpp ${_sq}/src/quant/dequant.cpp)
+                         ${_sq}/src/quant/act_ref.cpp ${_sq}/src/quant/dot_generic.cpp ${_sq}/src/quant/dequant.cpp ${_sq}/src/quant/w6nl.cpp)
   add_library(strata_quant STATIC ${_strata_quant_srcs})
   target_include_directories(strata_quant PUBLIC ${_sq}/include PRIVATE ${_sq}/src/quant)
   if(NOT STRATA_CPU_X86)
@@ -18,7 +18,7 @@ macro(strata_quant_layer)
   endif()
   if(NOT MSVC)
     # the Generic contract is ggml's _generic C code, summed in order: no contraction into FMA whatever the target's baseline
-    set_source_files_properties(${_sq}/src/quant/dot_generic.cpp ${_sq}/src/quant/act_ref.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(${_sq}/src/quant/dot_generic.cpp ${_sq}/src/quant/act_ref.cpp ${_sq}/src/quant/w6nl.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
   endif()
   if(STRATA_CPU_X86)
     # the x86 tiers: ggml's own x86 code ported, each file compiled with its flavour's instruction-set flags so the #if __AVX2__ / __AVX__ branches
