@@ -1,0 +1,19 @@
+{
+  "_comment": "EXAMPLE ONLY - transcribe gguf_merge_unbound.py semantics here before applying. reconstruct_bf16_unbound.py refuses to merge without a schema. Fill from `--inventory` output + the bazzite merge script, then rename to reconstruct_schema.json.",
+  "_adapter_key_patterns": "Templates with {name} = GGUF tensor name, tried in order. Confirm against the inventory: common gguf/PEFT forms are listed; keep ONLY the forms the adapters actually use, in the merge script's lookup order.",
+  "adapter_key_patterns": {
+    "lora_a": ["{name}.lora_A"],
+    "lora_b": ["{name}.lora_B"],
+    "alpha": ["{name}.alpha"],
+    "delta": []
+  },
+  "_scale_mode": "one | alpha | alpha_over_r. gguf_merge_unbound.py's scaling must be transcribed EXACTLY (llama.cpp LoRA convention is alpha/r applied... confirm in the script, including whether alpha is a per-tensor tensor, a per-file constant, or safetensors metadata).",
+  "scale_mode": "alpha_over_r",
+  "alpha": null,
+  "_bake_when": "before_deltas | after_deltas - the order gguf_merge_unbound.py applied its bake edits relative to the summed LoRA deltas. One of the coordinator questions in RUNBOOK.md.",
+  "bake_when": "after_deltas",
+  "_bake_edits": "Transcribe every non-LoRA value edit the merge script makes, in GGUF tensor space. Implemented ops: scale, add, set, clamp_abs, noop_note. NOTE: the 1+w norm stores and -exp(A_log) transforms are NOT bake edits - they are GGUF<->HF layout conversions already handled by reconstruct_bf16_unbound.py's mapping table. Unknown ops raise; add them to apply_bake() if the merge script does something else.",
+  "bake_edits": [],
+  "_delta_shapes": "Supported: base [N,K] with A[r,K] B[N,r] (or transposed convention, shape-detected); base [E,N,K] with shared A[r,K] B[N,r], per-expert A[E,r,K] B[E,N,r], or a full {name}.delta tensor if delta_tensors is true. Anything else raises loudly - extend lora_delta() from the merge script if needed.",
+  "delta_tensors": false
+}
