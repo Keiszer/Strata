@@ -16,6 +16,7 @@
 #include "strata/kernels/cpu/row_prefetch.hpp"
 #include "strata/kernels/cpu/hadamard.hpp"
 #include "strata/kernels/cpu/tq_cpu.hpp"
+#include "strata/quant/w6nl.hpp"   // w6nl (150): rotated-E4M3 activations + sequential dot (header-inline, both pool flavours)
 
 // The weight types' dot products, the activation quantizers and the row geometry: the Strata quant layer (STRATA_OWN_CPU_QUANT, the default build, no
 // ggml-cpu in the pool) or, as before, ggml-cpu's type traits (pool_quant.hpp).
@@ -392,23 +393,35 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
     // type table by the id, so asking it about 144 reads past the table): their geometry and activation format (Q8_0)
     // are known here, and their rows run on tq_cpu.hpp.
     const bool tq_g = tq_supported(gu_type), tq_d = tq_supported(d_type);
-    const Tr tg = tq_g ? Tr{} : traits(gu_type);
-    const Tr td = tq_d ? Tr{} : traits(d_type);
-    if ((!tq_g && !tg.has_dot()) || (!tq_d && !td.has_dot())) {
+    // w6nl (150) rides the same trellis-style branch: the pool_quant traits cache covers ids < 64 and a ggml
+    // build must never be asked about 150/151 (its type table ends far below), so its geometry, activation
+    // (the rotated-E4M3 pseudo-type 151) and rows are its own (quant/w6nl.hpp + the rows below).
+    const bool w6_g = gu_type == strata::quant::kW6nlType, w6_d = d_type == strata::quant::kW6nlType;
+    const Tr tg = (tq_g || w6_g) ? Tr{} : traits(gu_type);
+    const Tr td = (tq_d || w6_d) ? Tr{} : traits(d_type);
+    if ((!tq_g && !w6_g && !tg.has_dot()) || (!tq_d && !w6_d && !td.has_dot())) {
         err = "native experts: " STRATA_POOL_LIB " has no dot product for type " + std::to_string(!tq_g && !tg.has_dot() ? gu_type : d_type);
         return false;
     }
-    const int vdt_g = tq_g ? kTQ8_0 : tg.vec_dot_type;
-    const int vdt_d = tq_d ? kTQ8_0 : td.vec_dot_type;
-    const Tr ag = traits(vdt_g);
-    const Tr ad = traits(vdt_d);
-    if (!ag.has_from_float() || !ad.has_from_float()) {
+    if ((w6_g || w6_d) && !strata::quant::w6nl_ladder_ready()) {
+        err = "native experts: w6nl experts need the pack ladder (w6nl_ladder.bin beside native_experts.txt), which is not loaded";
+        return false;
+    }
+    const int vdt_g = tq_g ? kTQ8_0 : w6_g ? strata::quant::kW6aType : tg.vec_dot_type;
+    const int vdt_d = tq_d ? kTQ8_0 : w6_d ? strata::quant::kW6aType : td.vec_dot_type;
+    const Tr ag = w6_g ? Tr{} : traits(vdt_g);
+    const Tr ad = w6_d ? Tr{} : traits(vdt_d);
+    if ((!w6_g && !ag.has_from_float()) || (!w6_d && !ad.has_from_float())) {
         err = "native experts: " STRATA_POOL_LIB " cannot quantize an activation for this layer";
         return false;
     }
-    if ((tq_g ? n_embd % kTqBlock : n_embd % blck_size_of(gu_type)) ||
-        (tq_d ? n_ff % kTqBlock : n_ff % blck_size_of(d_type)) ||
-        n_embd % blck_size_of(vdt_g) || n_ff % blck_size_of(vdt_d)) {
+    // block sizes without asking the traits layer about 150/151 (see above): w6nl needs whole 128-blocks
+    // (the FWHT128 rotation), trellis whole trellis blocks, everything else its ggml block.
+    const int64_t gblk = w6_g ? strata::quant::kW6ActBlock : tq_g ? kTqBlock : blck_size_of(gu_type);
+    const int64_t dblk = w6_d ? strata::quant::kW6ActBlock : tq_d ? kTqBlock : blck_size_of(d_type);
+    const int64_t gab = w6_g ? strata::quant::kW6ActBlock : blck_size_of(vdt_g);
+    const int64_t dab = w6_d ? strata::quant::kW6ActBlock : blck_size_of(vdt_d);
+    if (n_embd % gblk || n_ff % dblk || n_embd % gab || n_ff % dab) {
         err = "native experts: expert geometry is not whole blocks";
         return false;
     }
@@ -418,8 +431,10 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
     f.d_act = (int) vdt_d;
     f.n_embd = n_embd;
     f.n_ff = n_ff;
-    f.gu_row = tq_g ? (size_t) (n_embd / kTqBlock) * tq_block_bytes(gu_type) : row_size_of(gu_type, n_embd);
-    f.d_row = tq_d ? (size_t) (n_ff / kTqBlock) * tq_block_bytes(d_type) : row_size_of(d_type, n_ff);
+    f.gu_row = w6_g ? strata::quant::w6nl_row_bytes(n_embd)
+                    : tq_g ? (size_t) (n_embd / kTqBlock) * tq_block_bytes(gu_type) : row_size_of(gu_type, n_embd);
+    f.d_row = w6_d ? strata::quant::w6nl_row_bytes(n_ff)
+                   : tq_d ? (size_t) (n_ff / kTqBlock) * tq_block_bytes(d_type) : row_size_of(d_type, n_ff);
     f.up_off = f.gu_row * (size_t) n_ff;
     f.down_off = 2 * f.up_off;
     f.bytes = f.down_off + f.d_row * (size_t) n_embd;
@@ -429,8 +444,9 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
         f.tail_off = f.bytes;
         f.bytes += kNvfp4Tail;
     }
-    f.act_bytes = row_size_of(vdt_g, n_embd);
-    f.h_bytes = row_size_of(vdt_d, n_ff);
+    f.act_bytes = w6_g ? (size_t) (n_embd / strata::quant::kW6ActBlock) * strata::quant::kW6ActBlockBytes : row_size_of(vdt_g, n_embd);
+    f.h_bytes = w6_d ? (size_t) (n_ff / strata::quant::kW6ActBlock) * strata::quant::kW6ActBlockBytes : row_size_of(vdt_d, n_ff);
+    f.w6_ladder = (w6_g || w6_d) ? strata::quant::w6nl_ladder() : nullptr;   // non-null: checked above
     if (f.act_bytes > kNativeActBytes || f.h_bytes > kNativeHBytes) {
         err = "native experts: activation larger than the pool's buffers";
         return false;
@@ -559,6 +575,15 @@ void act_dump_record(int layer, int kind, const float* v, int64_t n) {
 }  // namespace
 
 void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
+    if (f.gu_type == strata::quant::kW6nlType) {   // w6nl: FWHT128 (unnormalized, w6nl.hpp) then rotated E4M3; never the Hadamard facility
+        if (f.had_gu) std::abort();   // expert_layout_load refuses a folded w6nl layer; reaching here is an engine bug, not a pack
+        thread_local std::vector<float> tmp;
+        tmp.assign(x, x + f.n_embd);
+        strata::quant::w6nl_fwht128(tmp.data(), f.n_embd);
+        if (act_dump().on) act_dump_record(f.layer, 0, tmp.data(), f.n_embd);   // in the experts' (rotated) basis, as for folded layers
+        strata::quant::quantize_w6a_e4m3(tmp.data(), dst, f.n_embd);
+        return;
+    }
     if (f.had_gu) {   // Hadamard-folded gate/up: quantize H (s * x), never x itself (hadamard.hpp)
         thread_local std::vector<float> tmp;
         tmp.assign(x, x + f.n_embd);
@@ -577,6 +602,15 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
 }
 
 void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
+    if (f.d_type == strata::quant::kW6nlType) {   // w6nl down: the same w6 activation step on the SwiGLU output
+        if (f.had_d) std::abort();   // refused at layout load (see native_quant_act)
+        thread_local std::vector<float> tmp;
+        tmp.assign(h, h + f.n_ff);
+        strata::quant::w6nl_fwht128(tmp.data(), f.n_ff);
+        if (act_dump().on) act_dump_record(f.layer, 1, tmp.data(), f.n_ff);
+        strata::quant::quantize_w6a_e4m3(tmp.data(), dst, f.n_ff);
+        return;
+    }
     if (f.had_d) {
         thread_local std::vector<float> tmp;
         tmp.assign(h, h + f.n_ff);
@@ -613,9 +647,50 @@ int native_gu_mt_min(int gu_type) {
     return iq3s_one && gu_type == 21 ? 1 : mt_min;
 }
 
+// w6nl (150) own rows (trellis-style, mandatory: the traits cache stops at id 64, see native_fmt).  Sequential
+// over k in one accumulator - the quant layer's Generic reference (dot_generic.cpp, -ffp-contract=off), which
+// the own-quant build calls through dot_ref so the bits match the reference exactly (R7).  The ggml-pool build
+// runs the same header expression (its TU may contract to FMA: within tolerance of the float reference, not
+// bitwise the Generic dot - that build is the legacy fallback).
+namespace {
+inline float w6nl_dot(const NativeFmt& f, const uint8_t* row, const void* act, int n) {
+#if defined(STRATA_OWN_CPU_QUANT)
+    float s = 0.0f;
+    strata::quant::dot_ref(strata::quant::Type::W6NL, n, &s, row, act);
+    return s;
+#else
+    return strata::quant::w6nl_dot_row(row, act, n, f.w6_ladder);
+#endif
+}
+void w6nl_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,
+                  int r0, int r1) {
+    const int n = (int) f.n_embd;
+    for (int r = r0; r < r1; ++r) {
+        const uint8_t* gr = blob + (size_t) r * f.gu_row;
+        const uint8_t* ur = blob + f.up_off + (size_t) r * f.gu_row;
+        for (int t = 0; t < nt; ++t) {
+            const float g = w6nl_dot(f, gr, act[t], n), u = w6nl_dot(f, ur, act[t], n);
+            ff[t][r] = (g / (1.f + std::exp(-g))) * u;
+        }
+    }
+}
+void w6nl_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const* hq, int nt, float* const* out,
+                    int r0, int r1) {
+    const int n = (int) f.n_ff;
+    for (int r = r0; r < r1; ++r) {
+        const uint8_t* dr = blob + f.down_off + (size_t) r * f.d_row;
+        for (int t = 0; t < nt; ++t) out[t][r] = w6nl_dot(f, dr, hq[t], n);
+    }
+}
+}  // namespace
+
 template <NativeArithmetic Arithmetic>
 void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,
                     int r0, int r1) {
+    if (f.gu_type == strata::quant::kW6nlType) {   // w6nl own rows first: no traits/dot_x4 path may see type 150
+        w6nl_gu_rows(f, blob, act, nt, ff, r0, r1);
+        return;
+    }
     // the multi-token kernels decode the weights once for all tokens: 2.0-2.4x ggml-cpu at three tokens, no faster
     // at one (all are bound by the codebook lookups, ~5 GB/s per core), measured by native_expert_parity.  AVX-512
     // first, then the AVX-2 one (Zen 2/3, Intel 12th-14th gen).  STRATA_NO_IQ512 drops an AVX-512 CPU to the
@@ -855,6 +930,10 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
 template <NativeArithmetic Arithmetic>
 void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* const* hq, int nt, float* const* out,
                       int r0, int r1) {
+    if (f.d_type == strata::quant::kW6nlType) {   // w6nl own rows, as in native_gu_rows_impl
+        w6nl_down_rows(f, blob, hq, nt, out, r0, r1);
+        return;
+    }
     // IQ4_NL down rows: the AVX-2 multi-token kernel decodes the nibbles and absolutises the weights once per
     // block instead of once per token; ggml-cpu's dot is single-token.  STRATA_NO_IQ4NL falls back to it.
     static const bool iq4nl_mt = std::getenv("STRATA_NO_IQ4NL") == nullptr;

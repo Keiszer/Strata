@@ -54,6 +54,9 @@ struct NativeFmt {
     int layer = -1;                     ///< the layer this format belongs to (set by expert_layout_load; STRATA_ACT_DUMP only)
     const float* gu_signs = nullptr;    ///< n_embd signs for x (nullptr: identity)
     const float* d_signs = nullptr;     ///< n_ff signs for h (nullptr: identity)
+    /// w6nl (type 150) only: the pack ladder (w6nl_ladder.bin, loaded process-wide by expert_layout_load);
+    /// non-null exactly when a w6nl role is present (native_fmt refuses w6nl without one).  Null otherwise.
+    const float* w6_ladder = nullptr;
 };
 constexpr int kNvfp4Type = 40;
 constexpr size_t kNvfp4Tail = 16;

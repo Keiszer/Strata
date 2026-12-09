@@ -1,6 +1,7 @@
 // src/kernels/cpu/expert_layout.cpp - plan v0.3 P6: the per-layer expert table.  See the header.
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/cpu/hadamard.hpp"
+#include "strata/quant/w6nl.hpp"   // the pack ladder (w6nl_ladder.bin), loaded below before any line is parsed
 
 #include <atomic>
 #include <cstdio>
@@ -506,6 +507,7 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
     if (!in) {
         L.total = (uint64_t) n_layers * (uint64_t) n_expert * (uint64_t) BLOB;
         hadamard_set({});
+        strata::quant::w6nl_set_ladder(nullptr);   // no native pack: no ladder (a previous pack's must not leak in)
         g_layout = L;
         return true;
     }
@@ -514,6 +516,23 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
     return false;
 #else
     L.native = true;
+    // w6nl (v6 packs): the ladder beside the manifest, loaded BEFORE the lines are parsed (native_fmt refuses
+    // a w6nl layer without one).  Absent here clears any previous pack's ladder; a w6nl line then refuses
+    // cleanly in native_fmt.  Pilot packs live under /run/media/system/BigDrive/Strata/work-w6nl/ on bazzite.
+    {
+        std::ifstream lf(pack_dir + "/w6nl_ladder.bin", std::ios::binary);
+        if (lf) {
+            float ladder[64];
+            lf.read((char*) ladder, sizeof ladder);
+            if (lf.gcount() != (std::streamsize) sizeof ladder) {
+                err = "w6nl_ladder.bin: expected 64 little-endian f32 (256 bytes), got " + std::to_string(lf.gcount());
+                return false;
+            }
+            strata::quant::w6nl_set_ladder(ladder);
+        } else {
+            strata::quant::w6nl_set_ladder(nullptr);
+        }
+    }
     L.fmt.resize((size_t) n_layers);
     L.offset.assign((size_t) n_layers, ~0ull);
     L.bytes.assign((size_t) n_layers, 0);
@@ -604,10 +623,13 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
     L.total = at;
     // v5: Agention's Hadamard-folded experts (prism.hadamard, hadamard.hpp).  The pack must say which layers are
     // rotated and with what signs; a v5 pack without hadamard.txt (or the reverse) is refused, never run unrotated.
+    // v6 (w6nl packs) breaks the coupling deliberately: w6nl carries its own FWHT128 rotation inside its
+    // activation quantizers, so a v6 pack needs no hadamard.txt.  A v6 pack WITH one (mixed folds on non-w6nl
+    // roles) is parsed and applied exactly as v5; a fold on a w6nl role is refused below.
     {
         std::ifstream probe(pack_dir + "/hadamard.txt");
         const bool have = (bool) probe;
-        if (L.version >= 5 && !have) {
+        if (L.version == 5 && !have) {
             err = "native_experts.txt v5 declares Hadamard-folded experts, but " + pack_dir + "/hadamard.txt is missing";
             return false;
         }
@@ -634,6 +656,12 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
             // the Q2_0 rows quantize their activations with Strata's own act_quant_any, which does not rotate
             if ((f.had_gu && f.gu_type == 42) || (f.had_d && f.d_type == 42)) {
                 err = "hadamard.txt: layer " + std::to_string(l) + " folds a Q2_0 expert, which this engine cannot rotate";
+                return false;
+            }
+            // the same refusal, mirrored for w6nl: its quantizers rotate with FWHT128 (unnormalized, no signs),
+            // so a Hadamard fold (1/sqrt(block) + signs) on a w6nl role would double-rotate it silently.
+            if ((f.had_gu && f.gu_type == strata::quant::kW6nlType) || (f.had_d && f.d_type == strata::quant::kW6nlType)) {
+                err = "hadamard.txt: layer " + std::to_string(l) + " folds a w6nl expert, whose rotation is FWHT128 (quant/w6nl.hpp), not the Hadamard fold";
                 return false;
             }
             f.gu_signs = f.had_gu ? hadamard_signs((int) f.n_embd) : nullptr;

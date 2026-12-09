@@ -110,6 +110,9 @@ bool expert_layout_load(const std::string& pack_dir, int64_t n_layers, int64_t n
 /// written only when some layer's roles are in different shards (every other pack stays v3, byte for byte).
 /// v5 = v4 plus `hadamard.txt` beside it: Hadamard-folded experts (hadamard.hpp), written only for such models,
 /// so an engine that cannot rotate the activations refuses the pack instead of running it wrong.
-inline constexpr int kExpertLayoutVersion = 5;
+/// v6 = v5's columns plus w6nl experts (type 150, quant/w6nl.hpp): the pack carries `w6nl_ladder.bin` (64 f32)
+/// and NO hadamard.txt requirement (w6nl rotation is its own FWHT128, inside its activation quantizers);
+/// a v6 pack may still carry hadamard.txt for its non-w6nl layers.  v3/v5 production packs are unchanged.
+inline constexpr int kExpertLayoutVersion = 6;
 
 }  // namespace strata::kernels::cpu
