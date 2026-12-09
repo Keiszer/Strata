@@ -6941,6 +6941,36 @@ bool gu_nt512() {
     return per_dev[dev] == 2;
 }
 
+// opt/verify-kernels: the NT512 down projection (native_down_lds_kernel<.., 512>) at n_embd 2560 (Flash-Next:
+// Q8_0 down, gate/up Q6_K) on a small window.  gu_nt512()'s measured shapes are n_embd 2048 only, and the
+// gate/up side keeps its 256-thread form at 2560 either way: the 16-lane sub-warp dual-row path
+// (row_dot2_80_sub16, kitems == 80) is NT == 256 only and already streams each gate/up weight once for every
+// entry of the group.  The down kernel has no sub-warp form for Q8_0 (kCanSub8/kCanSub16 exclude type 8), so
+// at 256 threads a block runs 4 passes of 16 rows; 512 threads run 2 passes of 32 rows over the same rows in
+// the same order (the NT = 512 form is bit-identical to NT = 256, as at 2048).  On for HIP gfx12 (RX 9070 XT:
+// ~640 down blocks a layer at T = 2, few enough that 16 warps a block is the latency hiding the weight stream
+// needs), off everywhere else; STRATA_GU_NT512=1 forces it on, =0 off.  The caller also bounds cap_entries
+// (verify/decode windows, never a prompt chunk), so a large grouped call keeps the 256-thread down.
+bool nt512_down_2560_on() {
+    static const int env = [] { const char* v = std::getenv("STRATA_GU_NT512"); return v == nullptr || v[0] == '\0' ? -1 : (v[0] != '0' ? 1 : 0); }();
+    if (env >= 0) return env == 1;
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
+    static int per_dev[64];   // 0 unknown, 1 off, 2 on
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) return false;
+    if (!per_dev[dev]) {
+        cudaDeviceProp p;
+        const bool ok = cudaGetDeviceProperties(&p, dev) == cudaSuccess &&
+                        strata::kernels::gfx_arch_is_gfx12(p.gcnArchName);
+        (void) cudaGetLastError();
+        per_dev[dev] = ok ? 2 : 1;
+    }
+    return per_dev[dev] == 2;
+#else
+    return false;
+#endif
+}
+
 __device__ __forceinline__ float rdna23_swiglu_prod(float gg, float uu) {
 #if defined(__HIPCC__)
 #pragma clang fp contract(off)
@@ -8026,11 +8056,14 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
 #undef STRATA_DOWN_LDS_PDL_512_COLD
         } else
 #endif
-        if (gu_nt512() && L.n_embd == 2048 && (L.d_type == 8 || L.d_type == 12 || L.d_type == 13
+        if ((gu_nt512() && L.n_embd == 2048 ||
+             (L.n_embd == 2560 && cap_entries <= 128 && nt512_down_2560_on())) &&
+            (L.d_type == 8 || L.d_type == 12 || L.d_type == 13
 #ifdef STRATA_Q6K_EXPERTS
                                                || L.d_type == 14
 #endif
-                                               )) {   // K-quant / Q8_0 down of Qwen4's width: 16 warps a block (STRATA_GU_NT512=1)
+                                               )) {   // K-quant / Q8_0 down: 16 warps a block (STRATA_GU_NT512=1;
+                                                       // at 2560 also nt512_down_2560_on(), small windows only)
             switch (L.d_type) {
                 case 8:  STRATA_DOWN_LDS_PDL_512(8); break;
                 case 12: STRATA_DOWN_LDS_PDL_512(12); break;
