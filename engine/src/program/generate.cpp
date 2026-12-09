@@ -18013,6 +18013,40 @@ int main(int argc, char** argv) {
             if (!sync_all()) { e = "batch slot copy: device sync failed"; return false; }
             return true;
         };
+#if defined(STRATA_HAVE_DFLASH2)
+        // STRATA_DRAFT_OVERLAP=1 (batch slots): a slot draft launched in batch_step finishes at the next window's
+        // first read of its picks -- the proposal build's dprob chain -- instead of in the finish loop right after
+        // the launches, so the graphs run beside the window's trailing host work (the commit wait, the adapt join
+        // and apply, the report, the serve poll, the next window's proposal search) instead of the host blocking
+        // on them while that work waits.  Same graphs, taps and stream order at launch (the launch sits where it
+        // sat); only the host wait moves, as in the serial loop's overlap.  Unset or =0: the baseline immediate
+        // finish.  A launched drafter's staged meta and ring log are unsafe to touch until draft_finish, so every
+        // non-read touch finishes first: the next window's proposal build (per slot, before its dprob is read),
+        // the post-launch error exits, the admission draft below, and scope teardown (the guard).  The state
+        // copies (copy_to_slot/copy_from_slot) need no finish: they only ever target a slot that is not decoding,
+        // and a slot with a draft in flight is active until the window that reads its picks has emitted them.
+        static const bool batch_draft_ov_on = [] { const char* e = std::getenv("STRATA_DRAFT_OVERLAP"); return e != nullptr && e[0] == '1'; }();
+        std::vector<int> batch_df2_pending;   // slots whose draft graph is launched but whose picks are unread
+        auto finish_batch_df2_pending = [&](int only_slot, std::string& ferr) -> bool {
+            for (size_t i = 0; i < batch_df2_pending.size();) {
+                const int b = batch_df2_pending[i];
+                if (only_slot >= 0 && b != only_slot) { ++i; continue; }
+                batch_df2_pending.erase(batch_df2_pending.begin() + (long) i);
+                int32_t dd[strata::core::Dflash2Drafter::kDrafts];
+                float pp[strata::core::Dflash2Drafter::kDrafts];
+                if (!slot_df2[(size_t) b]->draft_finish(dd, pp, ferr)) return false;
+                BSlot& sl = bs[(size_t) b];
+                for (int j = 0; j < strata::core::Dflash2Drafter::kDrafts && j < (int) sl.draft.size(); ++j) { sl.draft[(size_t) j] = dd[j]; sl.dprob[(size_t) j] = pp[j]; }
+                sl.draft_ready = true;
+            }
+            return true;
+        };
+        struct BatchDf2PendingGuard {
+            decltype(finish_batch_df2_pending)& finish;
+            ~BatchDf2PendingGuard() { std::string ign; (void) finish(-1, ign); }   // no exit leaves a draft in flight
+        };
+        BatchDf2PendingGuard batch_df2_pending_guard{finish_batch_df2_pending};
+#endif
         auto copy_to_slot = [&](int b, const std::vector<int32_t>& ids, std::string& e) -> bool {
             const int64_t upto = (int64_t) ids.size();
 #if defined(STRATA_GPU_METAL)
@@ -18302,6 +18336,9 @@ int main(int argc, char** argv) {
                         strata::core::slot_cap(q.max_new, q.hold) - q.produced - 1,
                         (int64_t) o.max_context - q.p - 2, df2_cap);
                     int df2_want = df2_max;
+#if defined(STRATA_HAVE_DFLASH2)
+                    if (batch_draft_ov_on && !finish_batch_df2_pending(b, err)) { std::fprintf(stderr, "strata batch DFlash2 slot %d: %s\n", b, err.c_str()); return false; }   // STRATA_DRAFT_OVERLAP: q.dprob/q.draft are read just below (and at packing)
+#endif
                     if (q.draft_ready && df2_conf > 0.0) {
                         double chain = 1.0;
                         int keep_n = 0;
@@ -18609,16 +18646,23 @@ int main(int argc, char** argv) {
                     if (!skip_df2_for_sfx && (nrow[t] > 1 || !batch_df2_defer)) {
                         // this window carried drafts for the slot: its drafter takes the committed rows' taps and drafts again
                         if (d.has_deferred() && !d.catch_up(pos[first[t]], err)) {
+#if defined(STRATA_HAVE_DFLASH2)
+                            if (batch_draft_ov_on) { std::string ign_ov; (void) finish_batch_df2_pending(-1, ign_ov); }   // STRATA_DRAFT_OVERLAP: no exit leaves a draft in flight
+#endif
                             std::printf("ERR batch DFlash2 slot %d: %s\n", b, err.c_str());
                             return false;
                         }
                         d.clear_deferred();
                         if (!ver.gather_taps(d.landing(), d.device(), first[t], kp, 0, d.stream(), err) ||
                             !d.draft_launch(d.landing(), kp, pos[first[t]], outb[first[t] + kp - 1], err)) {
+#if defined(STRATA_HAVE_DFLASH2)
+                        if (batch_draft_ov_on) { std::string ign_ov; (void) finish_batch_df2_pending(-1, ign_ov); }   // STRATA_DRAFT_OVERLAP: no exit leaves a draft in flight
+#endif
                             std::printf("ERR batch DFlash2 slot %d: %s\n", b, err.c_str());
                             return false;
                         }
-                        df2_launched.push_back(b);   // finished after the loop: the slots' graphs run at the same time
+                        if (batch_draft_ov_on) { batch_df2_pending.push_back(b); sl.draft_ready = false; }   // STRATA_DRAFT_OVERLAP: finished at the next window's proposal build, after this window's trailing host work
+                        else df2_launched.push_back(b);   // finished after the loop: the slots' graphs run at the same time
                         (void) dd; (void) pp;
                     } else {
                         // Flush before exceeding DFlash2's 2048-row host ring so consecutive suffix commits never overwrite unlogged rows.
@@ -18672,6 +18716,7 @@ int main(int argc, char** argv) {
                 }
             }
 #if defined(STRATA_HAVE_DFLASH2)
+            // STRATA_DRAFT_OVERLAP=1: overlapped slots are not here; they finish at the next window's proposal build
             for (const int b : df2_launched) {
                 int32_t dd[strata::core::Dflash2Drafter::kDrafts];
                 float pp[strata::core::Dflash2Drafter::kDrafts];
@@ -18733,6 +18778,9 @@ int main(int argc, char** argv) {
             if (batch_commit_guard.pending) {
                 batch_commit_guard.pending = false;
                 if (!ver.commit_slot_prefixes_wait(err)) {
+#if defined(STRATA_HAVE_DFLASH2)
+                    if (batch_draft_ov_on) { std::string ign_ov; (void) finish_batch_df2_pending(-1, ign_ov); }   // STRATA_DRAFT_OVERLAP: no exit leaves a draft in flight
+#endif
                     std::printf("ERR %s\n", err.c_str());
                     return false;
                 }
@@ -18742,6 +18790,9 @@ int main(int argc, char** argv) {
                 const Clock::time_point wa = Clock::now();
                 adapt_run.th.join();
                 if (!adapt_run.ok) {
+#if defined(STRATA_HAVE_DFLASH2)
+                    if (batch_draft_ov_on) { std::string ign_ov; (void) finish_batch_df2_pending(-1, ign_ov); }   // STRATA_DRAFT_OVERLAP: no exit leaves a draft in flight
+#endif
                     std::printf("ERR an adaptive refill failed\n");
                     return false;
                 }
@@ -25228,6 +25279,9 @@ int main(int argc, char** argv) {
                         std::printf("ERR %s\n", err.c_str());
                         return 1;
                     }
+#if defined(STRATA_HAVE_DFLASH2)
+                    if (batch_draft_ov_on) { std::string ign_ov; (void) finish_batch_df2_pending(admit_slot, ign_ov); }   // STRATA_DRAFT_OVERLAP: the admission draft below reuses this slot's drafter
+#endif
                     BSlot& sl = bs[(size_t) admit_slot];
                     if (ckpt_pool.on())
                         for (ConvCheckpoint& c : sl.checks) ckpt_pool.give(std::move(c));
