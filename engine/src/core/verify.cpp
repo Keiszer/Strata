@@ -2210,15 +2210,17 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // bytes): Turing default (+0.5..+1 % decode, two launches fewer per GDN layer and per QSA layer); STRATA_QIL=0 / 1
         // forces it off / on
         auto quant_in = [&](const float* x, int n_in) {
-#if !defined(STRATA_USE_HIP)
             static const int qil_env = [] { const char* v = std::getenv("STRATA_QIL"); return v != nullptr ? std::atoi(v) : -1; }();
+#if defined(STRATA_USE_HIP)
+            const bool qil = qil_env > 0;   // HIP first landing: fused quantize is STRATA_QIL=1 opt-in (default off)
+#else
             const bool qil = qil_env >= 0 ? qil_env != 0 : device_is_sm75();
+#endif
             if (qil && n >= 2 && n <= 4 && g_mmvq_il()) {
                 strata::kernels::native_quantize_q8_1_il(x, xq_, xil_, n_in, n, cs);
                 il_ready = true;
                 return;
             }
-#endif
             native_quantize_q8_1(x, xq_, n_in, n, cs);
             il_ready = false;
         };

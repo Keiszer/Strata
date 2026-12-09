@@ -4355,22 +4355,262 @@ void native_mmvq_il(int ggml_type, const void* weights, const void* x_q8_1, cons
     launch_check();
 }
 
-#else  // HIP: no interleaved path
-std::size_t native_q8_1_il_bytes(int n_in, int ncols) { return native_q8_1_bytes(n_in, ncols) * 2; }
-void native_quantize_q8_1_il(const float*, void*, void*, int, int, void*) {
-    throw std::invalid_argument("native_quantize_q8_1_il is CUDA only");
+#else  // HIP: interleaved path for Q6_K only (opt/mv-hip-il)
+//
+// A faithful port of the CUDA IlQ6K path above: native_q8_1_interleave_kernel and native_quantize_q8_1_il_kernel
+// are copied verbatim (same bm/pm/d layout, both halves written), and the row kernel is native_mmvq_il_kernel<
+// IlQ6K, NC, R> specialized to Q6_K (T == WARP, so SUB == 1): a warp takes R rows, acc[v] accumulates blocks
+// 4m+v in ascending m, the combine is ((acc0 + acc1) + acc2) + acc3 then warp_sum, and each block's dot is
+// q6_q8_dot_sc through Q6KTraits::load - the same expressions in the same order as CUDA, so a column's output is
+// bitwise native_mmvq's (exact layout) output, exactly as on CUDA. Only the block-major copy (PM=false) is read.
+// The 32-lane shuffles (warp_sum) match the rest of this file's HIP kernels, which assume a wave32 part; the
+// interleaved path is therefore scoped to gfx12 (dev_class() == 1) and every other HIP arch keeps the plain
+// kernels (native_quantize_q8_1_il falls back to plain quantize + interleave off gfx12, never a throw stub).
+namespace {
+
+// The copy's parts inside the buffer native_q8_1_il_bytes sizes (q8_1_il_parts in q8_1_il.cuh, CUDA-only header):
+// bm, pm (int32) and d (float), each column's ints/scales at stride CP = native_q8_1_il_cp(ncols).
+struct HipIlParts { int* bm; int* pm; float* d; };
+inline HipIlParts hip_il_parts(void* x_il, int n_in, int ncols) {
+    const std::size_t words = std::size_t(n_in / 32) * 8 * std::size_t(native_q8_1_il_cp(ncols));
+    int* bm = static_cast<int*>(x_il);
+    return {bm, bm + words, reinterpret_cast<float*>(bm + 2 * words)};
 }
-void native_q8_1_interleave(const void*, void*, int, int, void*) {
-    throw std::invalid_argument("native_q8_1_interleave is CUDA only");
+
+// native_q8_1_interleave_kernel (CUDA, verbatim): one int of a q8_1 block a thread, scales written at p == 0.
+__global__ void native_q8_1_interleave_kernel_hip(const Q81Block* __restrict__ y, int* __restrict__ bm, int* __restrict__ pm,
+                                                  float* __restrict__ dl, int nb, int n_total, int cp) {
+    const int i = int(blockIdx.x) * 256 + int(threadIdx.x);
+    if (i >= n_total) return;
+    const int c = i / (nb * 8), r = i - c * nb * 8, b = r / 8, p = r % 8;
+    const Q81Block& blk = y[std::size_t(c) * nb + b];
+    const int q = reinterpret_cast<const int*>(blk.qs)[p];
+    bm[(std::size_t(b) * 8 + p) * cp + c] = q;
+    pm[(std::size_t(p) * nb + b) * cp + c] = q;
+    if (p == 0) dl[std::size_t(b) * cp + c] = __low2float(blk.ds);
 }
-bool native_mmvq_il_supported(int, int, int) { return false; }
-int native_mmvq_il_rows_for(int, int, int, int) { return 0; }
-void native_mmvq_il(int ggml_type, const void* weights, const void* x_q8_1, const void*, float* y, int n_in, int n_out,
+
+// native_quantize_q8_1_il_kernel (CUDA, verbatim): native_quantize_q8_1_kernel and the interleave in one launch.
+__global__ void native_quantize_q8_1_il_kernel_hip(const float* __restrict__ x, Q81Block* __restrict__ y,
+                                                   int* __restrict__ bm, int* __restrict__ pm, float* __restrict__ dl,
+                                                   int n_in, int n_total, int cp) {
+    const int i = int(blockIdx.x) * QUANT_THREADS + int(threadIdx.x);
+    if (i >= n_total) return;   // n_total is a multiple of 32: only whole warps return
+    const float xi = x[i];
+    const float amax = warp_max(fabsf(xi));
+    const float sum = warp_sum(xi);
+    const float d = q8_1_finite(amax / 127.0f);
+    const int8_t q = q8_1_quant(xi, d, amax);
+    y[i / Q8K].qs[i % Q8K] = q;
+    const auto ds = q8_1_ds(d, sum);
+    if (i % Q8K == 0) y[i / Q8K].ds = ds;
+    const int lane = int(threadIdx.x) & 31;
+    unsigned v = unsigned(uint8_t(q)) << (8 * (lane & 3));
+    v |= __shfl_xor_sync(0xffffffffu, v, 1);
+    v |= __shfl_xor_sync(0xffffffffu, v, 2);
+    const int nb = n_in / Q8K, c = i / n_in, b = (i - c * n_in) / Q8K, pp = lane >> 2;
+    if ((lane & 3) == 0) {
+        bm[(std::size_t(b) * 8 + pp) * cp + c] = int(v);
+        pm[(std::size_t(pp) * nb + b) * cp + c] = int(v);
+    }
+    if (lane == 0) dl[std::size_t(b) * cp + c] = __low2float(ds);
+}
+
+// native_mmvq_il_kernel<IlQ6K, NC, R> (CUDA) specialized: SUB = WARP / Q6KTraits::T = 1, kqs = lane,
+// IlQ6K::apply reads x.u(kbx * 8 + bq8_offset + 2i, lane % 8) and the matching scales, then q6_q8_dot_sc.
+template <int NC, int R>
+__launch_bounds__(4 * WARP)
+__global__ void native_mmvq_il_q6k_kernel_hip(const Q6KBlock* __restrict__ w, const int* __restrict__ bm,
+                                              const float* __restrict__ xd, float* __restrict__ y, int n_in, int n_out) {
+    constexpr int CP = native_q8_1_il_cp(NC);
+    const int lane = int(threadIdx.x) & (WARP - 1);
+    const int bpr = n_in / 256;   // Q6KTraits::DIV
+    const int kqs = Q6KTraits::kqs(lane);
+    const int nm = bpr;   // (bpr + SUB - 1) / SUB with SUB = 1
+    for (int grp = int(blockIdx.x) * 4 + (int(threadIdx.x) >> 5); grp * R < n_out; grp += int(gridDim.x) * 4) {
+        const int row0 = grp * R;
+        float acc[4][R][NC];
+#pragma unroll
+        for (int v = 0; v < 4; ++v)
+#pragma unroll
+            for (int i = 0; i < R; ++i)
+#pragma unroll
+                for (int c = 0; c < NC; ++c) acc[v][i][c] = 0.0f;
+        for (int m0 = 0; m0 < nm; m0 += 4) {
+#pragma unroll
+            for (int v = 0; v < 4; ++v) {
+                const int kbx = m0 + v;   // SUB * (m0 + v) + lane / T, and lane / 32 == 0
+                if (kbx < bpr) {
+#pragma unroll
+                    for (int i = 0; i < R; ++i) {
+                        const int row = min(row0 + i, n_out - 1);   // a partial last group recomputes its last row
+                        const Q6KTraits::W wv = Q6KTraits::load(w + std::size_t(row) * bpr + kbx, kqs);
+                        int u[2][NC];
+                        float d8[2][NC];
+#pragma unroll
+                        for (int j = 0; j < 2; ++j) {
+                            const int b = kbx * Q6KTraits::KBY + wv.bq8_offset + 2 * j;
+                            const int* s = bm + (std::size_t(b) * 8 + (kqs % 8)) * CP;
+                            if constexpr (CP == 2) {
+                                const int2 a = *reinterpret_cast<const int2*>(s);
+                                u[j][0] = a.x;
+                                u[j][1] = a.y;
+                            } else {
+                                const int4 a = *reinterpret_cast<const int4*>(s);
+                                u[j][0] = a.x;
+                                if constexpr (NC > 1) u[j][1] = a.y;
+                                if constexpr (NC > 2) u[j][2] = a.z;
+                                if constexpr (NC > 3) u[j][3] = a.w;
+                            }
+                            const float* ds8 = xd + std::size_t(b) * CP;
+                            if constexpr (CP == 2) {
+                                const float2 a = *reinterpret_cast<const float2*>(ds8);
+                                d8[j][0] = a.x;
+                                d8[j][1] = a.y;
+                            } else {
+                                const float4 a = *reinterpret_cast<const float4*>(ds8);
+                                d8[j][0] = a.x;
+                                if constexpr (NC > 1) d8[j][1] = a.y;
+                                if constexpr (NC > 2) d8[j][2] = a.z;
+                                if constexpr (NC > 3) d8[j][3] = a.w;
+                            }
+                        }
+#pragma unroll
+                        for (int c = 0; c < NC; ++c) {
+                            const int uc[2] = {u[0][c], u[1][c]};
+                            const float dc[2] = {d8[0][c], d8[1][c]};
+                            acc[v][i][c] += q6_q8_dot_sc(wv.vl, wv.vh, uc, wv.sc0, wv.sc1, wv.d, dc);
+                        }
+                    }
+                }
+            }
+        }
+#pragma unroll
+        for (int i = 0; i < R; ++i)
+#pragma unroll
+            for (int c = 0; c < NC; ++c) {
+                float s = acc[0][i][c];
+                s += acc[1][i][c];
+                s += acc[2][i][c];
+                s += acc[3][i][c];
+                s = warp_sum(s);
+                if (lane == 0 && row0 + i < n_out) y[std::size_t(c) * n_out + row0 + i] = s;
+            }
+    }
+}
+
+template <int NC, int R>
+void launch_il_q6k_hip(const void* weights, const void* x_il, float* y, int n_in, int n_out, cudaStream_t s) {
+    const HipIlParts parts = hip_il_parts(const_cast<void*>(x_il), n_in, NC);
+    const unsigned blocks = unsigned(((n_out + R - 1) / R + 3) / 4);
+    native_mmvq_il_q6k_kernel_hip<NC, R><<<blocks, 4 * WARP, 0, s>>>(
+        static_cast<const Q6KBlock*>(weights), parts.bm, parts.d, y, n_in, n_out);
+}
+
+int g_tune_rows_hip = 0;   // native_mmvq_il_tune (tests, benchmarks): rows a warp for every shape (0: the default)
+bool hip_il_arch_ok() { return dev_class() == 1; }   // gfx12 (wave32): the only HIP arch this port is scoped to
+// Rows a warp on HIP: 1 by default for every shape (bitwise at any rows; the tuned per-shape table is a follow-up
+// measured on the target card), STRATA_MMVQ_IL_ROWS=0/1/2/4 overrides (0: no interleaved launch, as a table cell
+// of 0 does on CUDA), native_mmvq_il_tune above both.
+int hip_il_rows() {
+    if (g_tune_rows_hip != 0) return g_tune_rows_hip;
+    static const int env = [] { const char* e = std::getenv("STRATA_MMVQ_IL_ROWS"); return e != nullptr && e[0] != '\0' ? std::atoi(e) : -1; }();
+    if (env >= 0) return env;
+    return 1;
+}
+
+}  // namespace
+
+std::size_t native_q8_1_il_bytes(int n_in, int ncols) {
+    validate_shape(n_in, ncols, Q8K, STRATA_VERIFY_MAX_T);
+    return std::size_t(n_in / Q8K) * std::size_t(native_q8_1_il_cp(ncols)) * (16 * sizeof(int) + sizeof(float));
+}
+
+void native_quantize_q8_1_il(const float* x, void* x_q8_1, void* x_il, int n_in, int ncols, void* stream) {
+    validate_shape(n_in, ncols);
+    if (ncols < 2 || ncols > 4) throw std::invalid_argument("native_quantize_q8_1_il requires 2 <= ncols <= 4");
+    validate_pointer(x);
+    validate_pointer(x_q8_1);
+    validate_pointer(x_il);
+    validate_stream(stream);
+    if (!hip_il_arch_ok()) {   // not wave32/gfx12: the same bytes from the plain quantizer + the interleave copy
+        native_quantize_q8_1(x, x_q8_1, n_in, ncols, stream);
+        native_q8_1_interleave(x_q8_1, x_il, n_in, ncols, stream);
+        return;
+    }
+    const int cp = native_q8_1_il_cp(ncols);
+    const HipIlParts parts = hip_il_parts(x_il, n_in, ncols);
+    const int n_total = n_in * ncols;
+    native_quantize_q8_1_il_kernel_hip<<<unsigned((n_total + QUANT_THREADS - 1) / QUANT_THREADS), QUANT_THREADS, 0,
+                                         static_cast<cudaStream_t>(stream)>>>(
+        x, static_cast<Q81Block*>(x_q8_1), parts.bm, parts.pm, parts.d, n_in, n_total, cp);
+    launch_check();
+}
+
+void native_q8_1_interleave(const void* x_q8_1, void* x_il, int n_in, int ncols, void* stream) {
+    validate_shape(n_in, ncols);
+    if (ncols < 2 || ncols > 8) throw std::invalid_argument("native_q8_1_interleave requires 2 <= ncols <= 8");
+    validate_pointer(x_q8_1);
+    validate_pointer(x_il);
+    validate_stream(stream);
+    const int nb = n_in / Q8K, cp = native_q8_1_il_cp(ncols);
+    const HipIlParts parts = hip_il_parts(x_il, n_in, ncols);
+    const int n_total = nb * 8 * ncols;
+    native_q8_1_interleave_kernel_hip<<<unsigned((n_total + 255) / 256), 256, 0, static_cast<cudaStream_t>(stream)>>>(
+        static_cast<const Q81Block*>(x_q8_1), parts.bm, parts.pm, parts.d, nb, n_total, cp);
+    launch_check();
+}
+
+bool native_mmvq_il_supported(int ggml_type, int ncols, int n_out) {
+    // Q6_K only, 2..4 columns (the fused quantizer's range; 1 column reads the plain blocks through native_mmvq,
+    // 5..8 keep native_mmvq too), the exact layout, on gfx12. The dense-i8-tc exclusion mirrors CUDA's: on HIP
+    // dense_i8_tc_decode_enabled() is false (current_cc() == 0 there), so it never fires - kept so the intent,
+    // and any future HIP dense-i8 path, behave as the CUDA one does.
+    if (ggml_type != 14 || ncols < 2 || ncols > 4 || n_out <= 0 || !g_multi_exact || !hip_il_arch_ok()) return false;
+    if (g_tune_rows_hip == 0 && n_out >= 256 && ncols >= dense_i8_tc_min_t() && ncols <= 64 &&
+        dense_i8_tc_type_ok(ggml_type) && dense_i8_tc_decode_enabled()) {
+        return false;
+    }
+    return hip_il_rows() != 0;
+}
+
+int native_mmvq_il_rows_for(int, int, int, int) { return 0; }   // no HIP table yet (see native_mmvq_il_supported)
+
+void native_mmvq_il(int ggml_type, const void* weights, const void* x_q8_1, const void* x_il, float* y, int n_in, int n_out,
                     int ncols, void* stream) {
-    native_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream);
+    if (!native_mmvq_il_supported(ggml_type, ncols, n_out)) {
+        native_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream);
+        return;
+    }
+    const int r = hip_il_rows();
+    strata::dispatch::kernel(strata::dispatch::kDense, 10 + r, ggml_type, n_in, n_out, ncols);   // BW-MEASURE, as CUDA
+    validate_shape(n_in, ncols, QK);
+    validate_pointer(weights);
+    validate_pointer(x_il);
+    validate_pointer(y);
+    validate_stream(stream);
+    const auto s = static_cast<cudaStream_t>(stream);
+    switch (ncols) {
+    case 2:
+        if (r == 1) launch_il_q6k_hip<2, 1>(weights, x_il, y, n_in, n_out, s);
+        else if (r == 4) launch_il_q6k_hip<2, 4>(weights, x_il, y, n_in, n_out, s);
+        else launch_il_q6k_hip<2, 2>(weights, x_il, y, n_in, n_out, s);
+        break;
+    case 3:
+        if (r == 1) launch_il_q6k_hip<3, 1>(weights, x_il, y, n_in, n_out, s);
+        else if (r == 4) launch_il_q6k_hip<3, 4>(weights, x_il, y, n_in, n_out, s);
+        else launch_il_q6k_hip<3, 2>(weights, x_il, y, n_in, n_out, s);
+        break;
+    default:   // 4 (supported() admits only 2..4)
+        if (r == 1) launch_il_q6k_hip<4, 1>(weights, x_il, y, n_in, n_out, s);
+        else if (r == 4) launch_il_q6k_hip<4, 4>(weights, x_il, y, n_in, n_out, s);
+        else launch_il_q6k_hip<4, 2>(weights, x_il, y, n_in, n_out, s);
+        break;
+    }
+    launch_check();
 }
-void native_mmvq_il_tune(int) {}
-void native_mmvq_il_pf(int) {}
+void native_mmvq_il_tune(int rows) { g_tune_rows_hip = rows; }
+void native_mmvq_il_pf(int) {}   // the P1/P2 variants are CUDA-only; the HIP kernel is the plain il kernel
 #endif  // !__HIPCC__
 
 } // namespace strata::kernels
