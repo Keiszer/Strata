@@ -17,7 +17,7 @@ cd ~/Documents/GitHub/strata-pr7927-up   # the opt/w6nl-fitter checkout
 ```bash
 df -h $BIG                      # need >= ~200 GB free (see budget below)
 python3 -c "import numpy; print(numpy.__version__)"
-python3 terminal/tools/w6nl/test_w6nl_smoke.py        # 11/11 on a clean checkout
+python3 terminal/tools/w6nl/test_w6nl_smoke.py        # 12/12 on a clean checkout
 python3 -c "import huggingface_hub"                    # only for step 1 download
 ```
 
@@ -198,7 +198,8 @@ production pack/GGUF are untouched.
   - adapter keys are HF names (`model.language_model.layers.{L}.` +
     `self_attn.{q,k,v,o}_proj` / `mlp.shared_expert.{gate,up,down}_proj` /
     `mlp.experts.gu`→gate_up_proj (split [:,:512] gate / [:,512:] up,
-    I=512) / `mlp.experts.dn`→down_proj, each + `.lora_A/B`; lm_head is
+    I=512) / `mlp.experts.dn`→down_proj, experts each + `_A/B` (real keys
+    `{pfx}.gu_A/B`, `{pfx}.dn_A/B`), dense/shared each + `.lora_A/B`; lm_head is
     `base_model.model.lm_head.lora_A/B` (exact, UNSCALED) plus the
     `lm_head_style_delta` tensor in the stage-10 file (added unscaled);
   - scale `alpha/r` from each file's `q4lora` metadata JSON (all stages

@@ -242,6 +242,7 @@ def test_reconstruct_tiny():
     bf = lambda a: C.f32_to_bf16(a.astype(np.float32))
     gate = rng.standard_normal((2, 4, 16)).astype(np.float32) * 0.05
     up = rng.standard_normal((2, 4, 16)).astype(np.float32) * 0.05
+    down = rng.standard_normal((2, 16, 4)).astype(np.float32) * 0.05
     qkv_hf = rng.standard_normal((64, 8)).astype(np.float32) * 0.05
     lm = rng.standard_normal((8, 16)).astype(np.float32) * 0.05
     embd = rng.standard_normal((8, 16)).astype(np.float32)
@@ -251,6 +252,7 @@ def test_reconstruct_tiny():
     _write_st(hf / "model.safetensors", {
         (p + "mlp.experts.gate_proj"): ("BF16", bf(gate)),
         (p + "mlp.experts.up_proj"): ("BF16", bf(up)),
+        (p + "mlp.experts.down_proj"): ("BF16", bf(down)),
         (p + "linear_attn.in_proj_qkv.weight"): ("BF16", bf(qkv_hf)),
         "lm_head.weight": ("BF16", bf(lm)),
         "model.language_model.embed_tokens.weight": ("BF16", bf(embd)),
@@ -264,11 +266,17 @@ def test_reconstruct_tiny():
     Al = rng.standard_normal((3, 16)).astype(np.float32) * 0.01
     Bl = rng.standard_normal((8, 3)).astype(np.float32) * 0.01
     S = rng.standard_normal((8, 16)).astype(np.float32) * 0.001
+    # real bazzite expert keys are gu_A/gu_B (-> gate/up) and dn_A/dn_B
+    # (-> down), generated from the .gu/.dn stems by {name}_A/B patterns
+    A_dn = rng.standard_normal((2, 4)).astype(np.float32) * 0.01
+    B_dn = rng.standard_normal((16, 2)).astype(np.float32) * 0.01
     q4 = {"q4lora": json.dumps({"alpha": 32.0, "r": 2, "expert_mode": "shared_h",
                                   "targets": ["experts"], "merge_scale": 1.0})}
     _write_st(ad / "stage01.safetensors", {
-        (p + "mlp.experts.gu.lora_A"): ("F32", A2),
-        (p + "mlp.experts.gu.lora_B"): ("F32", B2),
+        (p + "mlp.experts.gu_A"): ("F32", A2),
+        (p + "mlp.experts.gu_B"): ("F32", B2),
+        (p + "mlp.experts.dn_A"): ("F32", A_dn),
+        (p + "mlp.experts.dn_B"): ("F32", B_dn),
         (p + "linear_attn.in_proj_qkv.lora_A"): ("F32", A1),
         (p + "linear_attn.in_proj_qkv.lora_B"): ("F32", B1),
         "base_model.model.lm_head.lora_A": ("F32", Al),
@@ -277,7 +285,7 @@ def test_reconstruct_tiny():
     }, meta=q4)
     schema = {
         "adapter_key_patterns": {
-            "lora_a": ["{name}.lora_A"], "lora_b": ["{name}.lora_B"],
+            "lora_a": ["{name}.lora_A", "{name}_A"], "lora_b": ["{name}.lora_B", "{name}_B"],
             "alpha": [], "delta": []},
         "scale_mode": "alpha_over_r", "alpha": 32.0, "bake_when": "before_deltas",
         "bake_edits": [], "lora_stage_tags": ["stage01"],
@@ -293,6 +301,9 @@ def test_reconstruct_tiny():
     up_out = rec.f32(p + "mlp.experts.up_proj")
     expect_up = up + 16.0 * (B2 @ A2)[None]         # same half-shaped gu adapter
     assert np.allclose(up_out, expect_up, atol=2e-3), np.abs(up_out - expect_up).max()
+    down_out = rec.f32(p + "mlp.experts.down_proj")
+    expect_down = down + 16.0 * (B_dn @ A_dn)[None]   # dn pair, NOT the gu pair
+    assert np.allclose(down_out, expect_down, atol=2e-3), np.abs(down_out - expect_down).max()
     a_out = rec.f32(p + "linear_attn.in_proj_qkv.weight")
     # B2: delta permuted to GGUF space before adding -> exact in HF after round-trip
     expect_a = qkv_hf + 16.0 * (B1 @ A1)
@@ -328,6 +339,106 @@ def test_reconstruct_tiny():
         R._FB_BASIS_CACHE.clear()
         if str(kit) in sys.path:
             sys.path.remove(str(kit))
+
+
+def test_expert_adapter_keys_inventory():
+    # Real bazzite expert keys {pfx}.gu_A/B, {pfx}.dn_A/B (not .lora_A):
+    # extraction -> reverse-map -> pair loading must resolve all three
+    # routed projections, with down loading dn (never gu).
+    rng = np.random.default_rng(11)
+    pats = {"lora_a": ["{name}.lora_A", "{name}_A"],
+            "lora_b": ["{name}.lora_B", "{name}_B"], "alpha": [], "delta": []}
+    schema = {"adapter_key_patterns": pats, "scale_mode": "alpha_over_r",
+              "alpha": 32.0, "bake_edits": [],
+              "lora_stage_tags": ["stage01", "stage02"]}
+    p10 = "model.language_model.layers.10."
+    p0 = "model.language_model.layers.0."
+    p11 = "model.language_model.layers.11."
+    # extraction: longest suffix wins (dense .lora_A not truncated to ...lora)
+    names = {p10 + "mlp.experts.gu_A", p0 + "mlp.experts.dn_A",
+             p10 + "self_attn.q_proj.lora_A",
+             p10 + "mlp.shared_expert.down_proj.lora_A",
+             "base_model.model.lm_head.lora_A", "unrelated_A_log"}
+    bases = R._extract_adapter_bases(names, pats["lora_a"])
+    assert bases == {p10 + "mlp.experts.gu", p0 + "mlp.experts.dn",
+                     p10 + "self_attn.q_proj",
+                     p10 + "mlp.shared_expert.down_proj",
+                     "base_model.model.lm_head"}, bases
+    # reverse-map: gu stem -> both gate+up halves, dn stem -> down only
+    assert R.hf_base_to_ggufs(p10 + "mlp.experts.gu") == \
+        ["blk.10.ffn_gate_exps.weight", "blk.10.ffn_up_exps.weight"]
+    assert R.hf_base_to_ggufs(p0 + "mlp.experts.dn") == ["blk.0.ffn_down_exps.weight"]
+    assert R.gguf_adapter_info("blk.10.ffn_gate_exps.weight") == (p10 + "mlp.experts.gu", "gate")
+    assert R.gguf_adapter_info("blk.0.ffn_down_exps.weight") == (p0 + "mlp.experts.dn", None)
+    # the committed schema files themselves must carry the _A/B patterns
+    for fn in ("reconstruct_schema.json", "reconstruct_schema.example.json"):
+        real = json.loads((HERE / fn).read_text())["adapter_key_patterns"]
+        assert real["lora_a"] == pats["lora_a"] and real["lora_b"] == pats["lora_b"], fn
+    # inventory planning over 2 synthetic stages
+    d = pathlib.Path(tempfile.mkdtemp())
+    ad = d / "adapters"
+    ad.mkdir()
+    q4 = {"q4lora": json.dumps({"alpha": 32.0, "r": 16, "expert_mode": "shared_h",
+                                 "targets": ["experts"], "merge_scale": 1.0})}
+    one = np.zeros((2,), dtype=np.float32)
+    keys = [p10 + "mlp.experts.gu_A", p10 + "mlp.experts.gu_B",
+            p10 + "mlp.experts.dn_A", p10 + "mlp.experts.dn_B",
+            p0 + "mlp.experts.dn_A", p0 + "mlp.experts.dn_B",
+            p10 + "self_attn.q_proj.lora_A", p10 + "self_attn.q_proj.lora_B",
+            p11 + "mlp.shared_expert.down_proj.lora_A",
+            p11 + "mlp.shared_expert.down_proj.lora_B",
+            "base_model.model.lm_head.lora_A",
+            "base_model.model.lm_head.lora_B"]
+    for stage in ("stage01.safetensors", "stage02.safetensors"):
+        _write_st(ad / stage, {k: ("F32", one) for k in keys}, meta=q4)
+    inv = R.inventory(str(ad), None, schema)
+    planned = inv["planned_targets"]
+    both = {"stage01.safetensors", "stage02.safetensors"}
+    stages_of = lambda g: {x.split(":")[0] for x in planned[g]}  # noqa: E731
+    for g in ("blk.10.ffn_gate_exps.weight", "blk.10.ffn_up_exps.weight",
+              "blk.10.ffn_down_exps.weight", "blk.0.ffn_down_exps.weight",
+              "blk.11.ffn_down_shexp.weight", "blk.10.attn_q.weight",
+              "output.weight"):
+        assert stages_of(g) == both, (g, planned.get(g))
+    assert any(x.endswith(":" + p10 + "mlp.experts.gu")
+               for x in planned["blk.10.ffn_gate_exps.weight"])
+    assert any(x.endswith(":" + p10 + "mlp.experts.dn")
+               for x in planned["blk.10.ffn_down_exps.weight"])
+    assert not any(k.startswith("??") for k in planned), \
+        [k for k in planned if k.startswith("??")]
+    # pair loading + deltas: down composes dn_A/B, gate/up the gu halves.
+    # (loading gu for down would raise on shape or give these values != dn.)
+    dd = d / "delta"
+    dd.mkdir()
+    A_gu = rng.standard_normal((2, 5)).astype(np.float32) * 0.01    # [r, H]
+    B_gu = rng.standard_normal((2, 6, 2)).astype(np.float32) * 0.01  # [E, 2I, r]
+    A_dn = rng.standard_normal((2, 3)).astype(np.float32) * 0.01    # [r, I]
+    B_dn = rng.standard_normal((2, 5, 2)).astype(np.float32) * 0.01  # [E, H, r]
+    q4d = {"q4lora": json.dumps({"alpha": 32.0, "r": 2, "expert_mode": "shared_h",
+                                 "targets": ["experts"], "merge_scale": 1.0})}
+    _write_st(dd / "stage01.safetensors", {
+        (p10 + "mlp.experts.gu_A"): ("F32", A_gu),
+        (p10 + "mlp.experts.gu_B"): ("F32", B_gu),
+        (p10 + "mlp.experts.dn_A"): ("F32", A_dn),
+        (p10 + "mlp.experts.dn_B"): ("F32", B_dn)}, meta=q4d)
+    st = C.SafetensorsFile(dd / "stage01.safetensors")
+    A, B = R._load_lora_pair(st, schema, p10 + "mlp.experts.dn")
+    assert np.array_equal(A, A_dn) and np.array_equal(B, B_dn)
+    A, B = R._load_lora_pair(st, schema, p10 + "mlp.experts.gu")
+    assert np.array_equal(A, A_gu) and np.array_equal(B, B_gu)
+    fused = np.einsum("eor,erk->eok", B_gu,
+                      np.broadcast_to(A_gu, (2,) + A_gu.shape)) * 16.0
+    gate = R.lora_delta(st, schema, "blk.10.ffn_gate_exps.weight", (2, 3, 5))
+    assert np.allclose(gate, fused[:, :3], atol=1e-5, rtol=1e-4)
+    up = R.lora_delta(st, schema, "blk.10.ffn_up_exps.weight", (2, 3, 5))
+    assert np.allclose(up, fused[:, 3:], atol=1e-5, rtol=1e-4)
+    dn_exp = np.einsum("eor,erk->eok", B_dn,
+                       np.broadcast_to(A_dn, (2,) + A_dn.shape)) * 16.0
+    down = R.lora_delta(st, schema, "blk.10.ffn_down_exps.weight", (2, 5, 3))
+    assert np.allclose(down, dn_exp, atol=1e-5, rtol=1e-4)
+    # joint fused-HF path loads the same gu pair via the .gu stem
+    assert np.allclose(R._fused_gu_delta(st, schema, p10 + "mlp.experts.gu", 2, 6, 5),
+                       fused, atol=1e-5, rtol=1e-4)
 
 
 ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

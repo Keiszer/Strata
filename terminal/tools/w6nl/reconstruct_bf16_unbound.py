@@ -216,6 +216,31 @@ def find_key(tensors: dict, templates, gguf_name: str):
     return None
 
 
+def _extract_adapter_bases(names, templates):
+    """HF adapter bases present in `names` for one key-pattern family.
+
+    The longest post-{name} suffix wins per key: expert keys
+    ...mlp.experts.gu_A match only {name}_A (stem already ends .gu/.dn),
+    while dense ...lora_A keys match both {name}.lora_A and {name}_A --
+    taking _A for the latter would yield spurious ...lora bases that
+    reverse-map to no GGUF tensor.  (Do NOT add {name}.gu_A templates on
+    the bare mlp.experts stem: gu and dn would collide into one base.)"""
+    bases = set()
+    for n in names:
+        best = None
+        best_score = (-1, -1)
+        for tmpl in templates or []:
+            pre, post = tmpl.split("{name}", 1) if "{name}" in tmpl else (tmpl, "")
+            if n.startswith(pre) and n.endswith(post) and len(n) >= len(pre) + len(post):
+                score = (len(post), len(pre))
+                if score > best_score:
+                    best_score = score
+                    best = n[len(pre): len(n) - len(post) if post else len(n)]
+        if best is not None:
+            bases.add(best)
+    return bases
+
+
 # ------------------------------------------- GGUF tensor -> adapter plan ---
 # Verified 2026-12-09 from gguf_merge_unbound.py + q4lib.py + adapter metadata
 # (coordinator Q1 answers).  Adapter LoRA keys use HF module names with prefix
@@ -226,6 +251,9 @@ def find_key(tensors: dict, templates, gguf_name: str):
 # keys up with GGUF names, which never match).
 #
 # Per-GGUF-rest adapter suffix (appended to p) + slice for the fused gu case.
+# Expert stems end .gu/.dn so the schema's {name}_A/B templates generate the
+# real keys {pfx}.gu_A/gu_B and {pfx}.dn_A/dn_B (verified on bazzite);
+# _load_lora_pair therefore loads the dn pair for down tensors, never gu.
 # lm_head is special-cased (exact keys, unscaled, bug B3).  Dense GDN
 # (linear_attn.in_proj_qkv / in_proj_z / out_proj) adapters follow the same
 # {p}...lora_A/B pattern; the merge's "attn_qkv_gate" category is our two
@@ -392,7 +420,9 @@ def _to_gguf_space(D_hf, kind, gguf_name):
 def _load_lora_pair(st, schema, hf_base):
     """(A, B) for one HF adapter base in one stage, or (None, None).
 
-    {name} in the key patterns is the HF base (bug B1)."""
+    {name} in the key patterns is the HF base (bug B1).  Pattern order is
+    load-bearing: dense .lora_A/B is tried first; expert stems (.gu/.dn)
+    resolve via {name}_A/B, so down loads dn_A/B, never the gu pair."""
     pats = schema.get("adapter_key_patterns", {})
     ak = find_key(st.tensors, pats.get("lora_a"), hf_base)
     bk = find_key(st.tensors, pats.get("lora_b"), hf_base)
@@ -750,12 +780,7 @@ def inventory(adapters_dir, out_path=None, schema=None, hf_index=None):
         planned = {}
         for s in inv["stages"]:
             names = set(s["tensors"])
-            bases = set()
-            for tmpl in pats.get("lora_a", []) or []:
-                pre, post = tmpl.split("{name}", 1) if "{name}" in tmpl else (tmpl, "")
-                for n in names:
-                    if n.startswith(pre) and n.endswith(post):
-                        bases.add(n[len(pre): len(n) - len(post) if post else len(n)])
+            bases = _extract_adapter_bases(names, pats.get("lora_a", []) or [])
             for b in sorted(bases):
                 has_b = find_key(names, pats.get("lora_b"), b) is not None
                 tag = s["file"] + ":" + b + ("" if has_b else ":MISSING-B")
@@ -894,11 +919,7 @@ def main() -> int:
             all_names.update(st.tensors)
         hf_bases = set()
         for field in ("lora_a", "lora_b", "delta"):
-            for tmpl in pats.get(field, []) or []:
-                pre, post = tmpl.split("{name}", 1) if "{name}" in tmpl else (tmpl, "")
-                for n in all_names:
-                    if n.startswith(pre) and n.endswith(post):
-                        hf_bases.add(n[len(pre): len(n) - len(post) if post else len(n)])
+            hf_bases.update(_extract_adapter_bases(all_names, pats.get(field, []) or []))
         cand = set()
         for b in sorted(hf_bases):
             gs = hf_base_to_ggufs(b)

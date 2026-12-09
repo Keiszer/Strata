@@ -1,8 +1,8 @@
 {
-  "_comment": "FORMAT EXAMPLE for reconstruct_bf16_unbound.py --schema (see reconstruct_schema.json for the real bazzite transcription). {name} in key patterns is the HF adapter stem (bug B1), e.g. model.language_model.layers.3.self_attn.q_proj or model.language_model.layers.3.mlp.experts.gu. Scale = alpha/r from each stage file's q4lora metadata JSON (bug B4); lm_head is UNSCALED (bug B3); bake entries use op fb_s1 with s = strength[cls] (bug B5).",
+  "_comment": "FORMAT EXAMPLE for reconstruct_bf16_unbound.py --schema (see reconstruct_schema.json for the real bazzite transcription). {name} in key patterns is the HF adapter stem (bug B1), e.g. model.language_model.layers.3.self_attn.q_proj or model.language_model.layers.3.mlp.experts.gu. The {name}_A/B templates generate the real expert keys ...mlp.experts.gu_A/B and ...mlp.experts.dn_A/B (stems already end .gu/.dn; never use {name}.gu_A on the bare mlp.experts stem). Extraction picks the longest matching suffix per key so dense .lora_A keys stay intact. Scale = alpha/r from each stage file's q4lora metadata JSON (bug B4); lm_head is UNSCALED (bug B3); bake entries use op fb_s1 with s = strength[cls] (bug B5).",
   "adapter_key_patterns": {
-    "lora_a": ["{name}.lora_A"],
-    "lora_b": ["{name}.lora_B"],
+    "lora_a": ["{name}.lora_A", "{name}_A"],
+    "lora_b": ["{name}.lora_B", "{name}_B"],
     "alpha": [],
     "delta": []
   },

@@ -2,15 +2,17 @@
   "_comment": "Transcribed 2026-12-09 from work-unbound-lora/gguf_merge_unbound.py + q4lib.py + adapter metadata (coordinator Q1 answers). Drop into /run/media/system/BigDrive/Strata/work-w6nl/ and pass as --schema. Bake s values: null entries auto-read the kit job JSON strength[cls] (s = strength[cls], lsc empty, norm_preserve=false); set s explicitly to override.",
   "adapter_key_patterns": {
     "lora_a": [
-      "{name}.lora_A"
+      "{name}.lora_A",
+      "{name}_A"
     ],
     "lora_b": [
-      "{name}.lora_B"
+      "{name}.lora_B",
+      "{name}_B"
     ],
     "alpha": [],
     "delta": []
   },
-  "_adapter_keys": "HF module names ({name} = HF adapter stem, bug B1): dense {p}self_attn.{q,k,v,o}_proj.lora_A/B; shared {p}mlp.shared_expert.{gate,up,down}_proj.lora_A/B; experts {p}mlp.experts.gu_A/B -> gate_up_proj (splits [:,:512] gate / [:,512:] up, I=512) and {p}mlp.experts.dn_A/B -> down_proj; GDN {p}linear_attn.in_proj_qkv/in_proj_z/out_proj.lora_A/B; lm_head base_model.model.lm_head.lora_A/B (exact keys, UNSCALED, bug B3); p = model.language_model.layers.{L}.",
+  "_adapter_keys": "HF module names ({name} = HF adapter stem, bug B1): dense {p}self_attn.{q,k,v,o}_proj.lora_A/B; shared {p}mlp.shared_expert.{gate,up,down}_proj.lora_A/B; experts {p}mlp.experts.gu_A/B -> gate_up_proj (splits [:,:512] gate / [:,512:] up, I=512) and {p}mlp.experts.dn_A/B -> down_proj; GDN {p}linear_attn.in_proj_qkv/in_proj_z/out_proj.lora_A/B; lm_head base_model.model.lm_head.lora_A/B (exact keys, UNSCALED, bug B3); p = model.language_model.layers.{L}. Pattern contract: the {name}_A/B templates apply only to experts, whose stems already end .gu/.dn, generating {p}mlp.experts.gu_A/B and {p}mlp.experts.dn_A/B; extraction picks the longest matching suffix per key so dense .lora_A keys are not truncated to spurious ...lora bases. Do NOT use {name}.gu_A/{name}.dn_A on the bare mlp.experts stem (gu+dn would collide into one base in reverse-map and pair loading).",
   "scale_mode": "alpha_over_r",
   "alpha": 32.0,
   "_alpha": "fallback only: every LoRA stage carries q4lora metadata {alpha: 32.0, r: 16|32 (32 only in stages 02 and 05), expert_mode, targets, merge_scale: 1.0} (bug B4); scale = alpha/r per file.",
