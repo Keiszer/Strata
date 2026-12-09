@@ -65,64 +65,76 @@ Both architectures are fully validated: RDNA4 runs native FP8 WMMA (`gfx1201`), 
 
 ## Results
 
-### Qwen4-35B-A3B-MXFP4 (`v0.4.0`, branch [`qwen4-35b-a3b`](https://github.com/dardeaw/strata-mxfp4-rdna/tree/qwen4-35b-a3b)) — RX 9070 (16 GB, gfx1201)
+### Qwen4-35B-A3B-MXFP4 (`v0.6.0`, branch [`qwen4-0.1.75-rdna`](https://github.com/dardeaw/strata-mxfp4-rdna/tree/qwen4-0.1.75-rdna)) — RX 9070 (16 GB, gfx1201)
 
-Measured with `bench_qwen4.py qwen4-35b --quick` on AMD Radeon RX 9070 (16 GB, `gfx1201`, Nobara Linux), engine `0.1.75.1` (`STRATA_GEOMETRY=q4_lite`), running `--kv q4_0`, `--max-context 131072`, `--spec 7 --draft dflash2`, `LimitMEMLOCK=infinity`, `STRATA_HC_Q8=1`, `STRATA_PF_FUSED=1`, `STRATA_PF_FUSED_MXFP4=1`, `STRATA_EXPDEC=1`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `--adapt-async 1`:
+Measured with [`tools/bench_protocol.py`](tools/bench_protocol.py) on AMD Radeon RX 9070 (16 GB, `gfx1201`, Nobara Linux), engine `0.1.75.1` (`STRATA_GEOMETRY=q4_lite`), running `--kv q4_0`, `--spec 7 --draft dflash2`, `--adapt-every 8 --adapt-decay 0.85 --adapt-swaps 256 --adapt-async 1`, `LimitMEMLOCK=infinity`, `STRATA_HC_Q8=1`, `STRATA_PF_FUSED=1`, `STRATA_PF_FUSED_MXFP4=1`, `STRATA_EXPDEC=1`, `STRATA_BUS_DYN=1`, `STRATA_BALANCED_FILL=1`, `STRATA_ADAPT_OVERLAP_RESIDENT=1`, `STRATA_DRAFT_ADAPT_SKIP=1`, `STRATA_DRAFT_SKIP_ACC=0.35`:
 
-#### Prefill Ladder (`qwen4-35b --quick`)
+#### Prefill Ladder (`--parallel 1`, `--max-context 262144`, Cold context, unique nonce, `max_tokens=1`)
 
-| Target | Prefill Speed | Wall Time |
-|---:|---:|---:|
-| 2K | **1,837.4 tok/s** | — |
-| 4K | **4,085.6 tok/s** | — |
-| 8K | **4,719.7 tok/s** | — |
-| 16K | **5,051.5 tok/s** | — |
-| 32K | **4,961.6 tok/s** | — |
-| 65K | **5,074.5 tok/s** | 10.5 s |
-| 131K | **5,037.6 tok/s** | 20.9 s |
-
-#### Decode Scenarios (`DFlash2`, `--spec 7`)
-
-| Scenario | Decode Speed |
-|---|---:|
-| `short` | **66.70 tok/s** |
-| `prose` | **79.70 tok/s** |
-| `code` | **99.40 tok/s** |
-| `json` | **76.70 tok/s** |
-
-- **Needle Recall Verification**: **5/5 PASS** across `79` to `10,717` tokens.
-
-### Qwen3.8-Flash-Next — RDNA4 (AMD Radeon RX 9070, 16 GB, gfx1201)
-
-Measured with `bench_protocol.py` on AMD Radeon RX 9070 (16 GB, gfx1201, Nobara Linux), running `--kv q4_0` (optimized WMMA matrix-core S6 kernel) with in-file MTP on (`--spec 4`, resident budget 55 GiB, 13 CPU pool workers):
-
-#### Prefill Ladder (Cold context, unique nonce, max_tokens=1)
-
-| Target Tokens | Actual prompt_n | Prefill Speed | Wall Time |
+| Target Tokens | Actual `prompt_n` | Prefill Speed | Wall Time |
 |---:|---:|---:|---:|
-| 2,048 | 2,049 | **922.8 tok/s** | 2.2 s |
-| 4,096 | 4,057 | **1,273.6 tok/s** | 3.2 s |
-| 8,192 | 8,233 | **1,940.0 tok/s** | 4.3 s |
-| 16,384 | 16,302 | **2,383.6 tok/s** | 6.9 s |
-| 32,768 | 32,552 | **2,523.2 tok/s** | 12.9 s |
-| 65,536 | 65,210 | **2,469.5 tok/s** | 26.5 s |
-| 131,072 | 130,345 | **2,529.6 tok/s** | 51.6 s |
-| 250,000 | 248,085 | **2,363.5 tok/s** | 105.1 s |
+| 2,048 | 2,046 | **3,331.7 tok/s** | 0.6 s |
+| 4,096 | 4,041 | **4,705.4 tok/s** | 0.9 s |
+| 8,192 | 8,184 | **4,894.2 tok/s** | 1.7 s |
+| 16,384 | 16,186 | **5,229.4 tok/s** | 3.1 s |
+| 32,768 | 32,252 | **5,089.6 tok/s** | 6.4 s |
+| 65,536 | 64,613 | **5,287.3 tok/s** | 12.3 s |
+| 131,072 | 129,146 | **5,094.4 tok/s** | 25.4 s |
+| 250,000 | 245,805 | **4,650.9 tok/s** | 53.0 s |
 
-#### Decode Scenarios (Cold KV, MTP spec=4)
+#### Decode Scenarios (`--parallel 4`, `--max-context 65536`, Cold KV, `DFlash2`, `--spec 7`)
 
-| Scenario | Temperature | max_tokens | Engine Speed | MTP Acceptance |
-|---|---:|---:|---:|---:|
-| prose | 0.4 | 256 | **39.7 tok/s** | 53.8% |
-| fib | 0.4 | 256 | **57.8 tok/s** | 89.4% |
-| json | 0.0 | 128 | **50.2 tok/s** | 83.0% |
-| code | 0.0 | 128 | **63.6 tok/s** | 81.7% |
-| repeat | 0.0 | 256 | **61.1 tok/s** | 87.5% |
+| Scenario | Temperature | Engine Speed | Draft Acceptance |
+|---|---:|---:|---:|
+| `prose` | 0.4 | **85.5 tok/s** | 51.6% |
+| `fib` | 0.4 | **130.9 tok/s** | 62.7% |
+| `json` | 0.0 | **120.1 tok/s** | 66.7% |
+| `code` | 0.0 | **135.6 tok/s** | 70.4% |
+| `repeat` | 0.0 | **101.3 tok/s** | 53.4% |
 
 #### 8-Task ReAct Agent Suite
 - Tool selection accuracy: **8/8 (100%)**
-- Median decode speed: **63.4 tok/s** (range 54.1 – 74.2 tok/s)
-- Long KV tools ladder: All 6 rungs PASS with prefix caching ~0.6 s
+- Decode throughput: **90.8 – 113.4 tok/s**
+
+### Qwen3.8-Flash-Next-MXFP4 (`v0.6.0`) — RX 9070 (16 GB, gfx1201)
+
+Measured with [`tools/bench_protocol.py`](tools/bench_protocol.py) on AMD Radeon RX 9070 (16 GB, `gfx1201`, Nobara Linux), `STRATA_GEOMETRY=flash_next`, running `Qwen3.8-Flash-Next-MXFP4-ngramQ8-NextN.gguf` + `--mtp` (`--kv q4_0`, `--spec 4 --spec-min-p 0.5`, `--adapt-every 8 --adapt-decay 0.85 --adapt-swaps 256 --adapt-async 1`, `--vram-reserve-mib 1536`):
+
+#### Prefill Ladder (`--parallel 1`, `--max-context 262144`, Cold context, unique nonce, `max_tokens=1`)
+
+| Target Tokens | Actual `prompt_n` | Prefill Speed | Wall Time |
+|---:|---:|---:|---:|
+| 2,048 | 2,055 | **807.1 tok/s** | 2.6 s |
+| 4,096 | 4,065 | **1,162.5 tok/s** | 3.5 s |
+| 8,192 | 8,250 | **1,999.4 tok/s** | 4.2 s |
+| 16,384 | 16,340 | **2,464.0 tok/s** | 6.7 s |
+| 32,768 | 32,632 | **2,580.0 tok/s** | 12.7 s |
+| 65,536 | 65,380 | **2,511.6 tok/s** | 26.1 s |
+| 131,072 | 130,678 | **2,589.0 tok/s** | 50.6 s |
+| 250,000 | 248,718 | **2,343.3 tok/s** | 106.3 s |
+
+#### Decode Scenarios (Cold KV, MTP `spec=4`)
+
+| Scenario | Temperature | Engine Speed | MTP Acceptance |
+|---|---:|---:|---:|
+| `prose` | 0.4 | **59.2 tok/s** | 60.9% |
+| `fib` | 0.4 | **83.8 tok/s** | 82.9% |
+| `json` | 0.0 | **70.8 tok/s** | 78.0% |
+| `code` | 0.0 | **99.5 tok/s** | 84.1% |
+| `repeat` | 0.0 | **83.2 tok/s** | 77.8% |
+
+#### 8-Task ReAct Agent Suite
+- Tool selection accuracy: **8/8 (100%)**
+- Decode throughput: **80.0 – 115.9 tok/s**
+
+#### 4-Way Concurrency Decode (`--parallel 4`, `--max-context 32768`, `max_tokens=128`, `temperature=0.0`)
+
+| Concurrency | Wall Time | Total Tokens | Aggregate Throughput | Avg Per-Stream Speed |
+|---:|---:|---:|---:|---:|
+| `c=1` | 2.38 s | 128 | **53.7 tok/s** | 89.8 tok/s |
+| `c=2` | 5.87 s | 256 | **43.6 tok/s** | 32.6 tok/s |
+| `c=3` | 7.77 s | 384 | **49.4 tok/s** | 24.2 tok/s |
+| `c=4` | 9.11 s | 512 | **56.2 tok/s** | 20.1 tok/s |
 
 ### RDNA3 Discrete GPU (AMD Radeon RX 7800 XT, 16 GB, gfx1101)
 

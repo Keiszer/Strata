@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.6.0 — Qwen4-35B-A3B & Flash-Next RDNA4 Decode Tuning + Unified Protocol Benchmarks — 2026-12-09
+
+Release [`v0.6.0`](https://github.com/dardeaw/strata-mxfp4-rdna/releases/tag/v0.6.0).
+
+### Highlights
+- **Decode & Adaptive Expert Cache Tuning (`RDNA4` / `gfx1201`)**:
+  - Added `STRATA_EXPDEC_DOWN=1` (`n_ff=512`), `STRATA_MXFP4_MULTI=1` CPU multi-token dot, dynamic PCIe/cache balancing (`STRATA_BUS_DYN=1`, `STRATA_BALANCED_FILL=1`), adaptive draft skip (`STRATA_DRAFT_ADAPT_SKIP=1`, `STRATA_DRAFT_SKIP_ACC=0.35`), and `--adapt-every 8 --adapt-decay 0.85 --adapt-swaps 256 --adapt-async 1`.
+  - Multimodal vision support (`strata-vision`, CPU mode with `mmproj-BF16.gguf`) carried forward from `v0.5.0`.
+- **Unified Benchmark Script (`tools/bench_protocol.py`)**:
+  - Added `tools/bench_protocol.py` for reproducible `2K–250K` prefill ladders, 5 deterministic decode scenarios, and the 8-task ReAct Agent tool-calling suite.
+- **hipBLASLt `tune_hipblaslt` A/B Finding (`gfx1201`, hipBLASLt `100100`)**:
+  - Verified that static `tune_hipblaslt` tables regress real-model continuous prefill by 19–41% (`2,594.8–3,052.7 tok/s`) compared to hipBLASLt's built-in heuristic auto-tune (`3,209.1–5,163.7 tok/s`); heuristic auto-tune remains the default.
+
+### RX 9070 16 GB (`gfx1201`, Nobara Linux) Benchmarks (`tools/bench_protocol.py`)
+- **Qwen4-35B-A3B-MXFP4 (`q4_lite`, `DFlash2 --spec 7`)**:
+  - **Prefill (`--parallel 1`, `ctx=262144`)**: 2K **3,331.7** | 4K **4,705.4** | 8K **4,894.2** | 16K **5,229.4** | 32K **5,089.6** | 65K **5,287.3** (`12.3s`) | 131K **5,094.4** (`25.4s`) | 250K **4,650.9** (`53.0s`) tok/s.
+  - **Decode (`--parallel 4`, `ctx=65536`)**: `prose` **85.5** (`51.6%`) | `fib` **130.9** (`62.7%`) | `json` **120.1** (`66.7%`) | `code` **135.6** (`70.4%`) | `repeat` **101.3** (`53.4%`) tok/s.
+  - **Agent Suite**: **8/8 PASS** (`90.8–113.4 tok/s`).
+- **Qwen3.8-Flash-Next-MXFP4 (`flash_next`, `MTP --spec 4`)**:
+  - **Prefill (`--parallel 1`, `ctx=262144`)**: 2K **807.1** | 4K **1,162.5** | 8K **1,999.4** | 16K **2,464.0** | 32K **2,580.0** | 65K **2,511.6** (`26.1s`) | 131K **2,589.0** (`50.6s`) | 250K **2,343.3** (`106.3s`) tok/s.
+  - **Decode**: `prose` **59.2** (`60.9%`) | `fib` **83.8** (`82.9%`) | `json` **70.8** (`78.0%`) | `code` **99.5** (`84.1%`) | `repeat` **83.2** (`77.8%`) tok/s.
+  - **Agent Suite**: **8/8 PASS** (`80.0–115.9 tok/s`).
+  - **4-Way Concurrency (`--parallel 4`, `ctx=32768`)**: `c=1` **53.7** | `c=2` **43.6** | `c=3` **49.4** | `c=4` **56.2** aggregate tok/s.
+
 ## Qwen4-35B-A3B MXFP4 (RDNA4 + RDNA3, engine `0.1.75.1` `q4_lite`) — 2026-12-07
 
 Version **0.4.0** (branch: [`qwen4-35b-a3b`](https://github.com/dardeaw/strata-mxfp4-rdna/tree/qwen4-35b-a3b), release [`v0.4.0`](https://github.com/dardeaw/strata-mxfp4-rdna/releases/tag/v0.4.0)).
