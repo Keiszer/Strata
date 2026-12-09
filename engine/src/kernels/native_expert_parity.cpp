@@ -238,7 +238,7 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
             std::printf("          w6nl cpu acts vs quantize_w6nl_act_ref: %s\n", same ? "bitwise equal" : "MISMATCH");
             if (!same) ++failures;
             const auto* blk = (const strata::quant::W6ActBlock*) act[0].data();
-            for (int64_t r : {0, 1, FF - 1}) {
+            for (int64_t r : {int64_t{0}, int64_t{1}, FF - 1}) {
                 double want = 0;
                 for (int64_t k = 0; k < H; ++k)
                     want += (double) G[(size_t) r * H + k] *
