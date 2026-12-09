@@ -901,16 +901,9 @@ if(STRATA_NATIVE_EXPERTS)
         add_test(NAME native_expert_parity_refuses_q6_K COMMAND native_expert_parity --synthetic q6_K/q8_0)
         set_tests_properties(native_expert_parity_refuses_q6_K PROPERTIES WILL_FAIL TRUE)
       endif()
-      # w6nl (150, quant/w6nl.hpp): the pilot pair is w6nl gate/up + Q6_K down; w6nl/w6nl covers the down role
-      if(STRATA_W6NL_EXPERTS)
-        list(APPEND _strata_parity_pairs w6nl/q8_0 w6nl/w6nl)
-        if(STRATA_Q6K_EXPERTS)
-          list(APPEND _strata_parity_pairs w6nl/q6_K)
-        endif()
-      else()   # without the kernels a w6nl pack is refused at startup, not run
-        add_test(NAME native_expert_parity_refuses_w6nl COMMAND native_expert_parity --synthetic w6nl/q8_0)
-        set_tests_properties(native_expert_parity_refuses_w6nl PROPERTIES WILL_FAIL TRUE)
-      endif()
+      # w6nl (150, quant/w6nl.hpp) is registered in the CUDA-or-HIP block below at the pilot geometry
+      # (Qwen4-35B-A3B: n_embd 2048, expert FF 512), not here: the 2560/640 defaults are Flash-Next's,
+      # and w6nl down dequant needs cols%256 while Q6_K down needs whole 256-blocks.
       foreach(_pair ${_strata_parity_pairs})
         string(REPLACE "/" "_" _name "${_pair}")
         add_test(NAME native_expert_parity_${_name} COMMAND native_expert_parity --synthetic ${_pair})
@@ -971,6 +964,27 @@ if(STRATA_NATIVE_EXPERTS)
                              ENVIRONMENT "Q4KQ_PARITY_EMBD=2048;Q4KQ_PARITY_FF=512")
       endforeach()
     endforeach()
+    # w6nl (150, quant/w6nl.hpp) at the pilot geometry (Qwen4-35B-A3B: n_embd 2048, expert FF 512 — the
+    # binary's 2560/640 defaults are Flash-Next's, and w6nl down dequant needs cols%256 while Q6_K down needs
+    # whole 256-blocks, both satisfied at 2048/512): GPU/CPU experts against the float reference at the relaxed
+    # 6e-2 summary bound (E4M3 activation error, see the summary block), GPU dequantizers against the quant
+    # layer's dequant_row oracle.  The pilot pair is w6nl gate/up + Q6_K down; w6nl/w6nl covers the down role.
+    if(STRATA_W6NL_EXPERTS)
+      set(_strata_w6nl_pairs w6nl/q8_0 w6nl/w6nl)
+      if(STRATA_Q6K_EXPERTS)
+        list(APPEND _strata_w6nl_pairs w6nl/q6_K)
+      endif()
+      foreach(_pair ${_strata_w6nl_pairs})
+        string(REPLACE "/" "_" _name "${_pair}")
+        add_test(NAME native_expert_parity_${_name} COMMAND native_expert_parity --synthetic ${_pair})
+        set_tests_properties(native_expert_parity_${_name} PROPERTIES TIMEOUT 300
+                             ENVIRONMENT "Q4KQ_PARITY_EMBD=2048;Q4KQ_PARITY_FF=512")
+      endforeach()
+    else()   # without the kernels a w6nl pack is refused at startup, not run
+      add_test(NAME native_expert_parity_refuses_w6nl COMMAND native_expert_parity --synthetic w6nl/q8_0)
+      set_tests_properties(native_expert_parity_refuses_w6nl PROPERTIES TIMEOUT 300 WILL_FAIL TRUE
+                           ENVIRONMENT "Q4KQ_PARITY_EMBD=2048;Q4KQ_PARITY_FF=512")
+    endif()
     add_executable(native_dense_types_parity src/kernels/native_dense_types_parity.cpp)
     target_include_directories(native_dense_types_parity PRIVATE ${_strata_gpu_include_directories})
     target_link_libraries(native_dense_types_parity PRIVATE strata_kernels strata_kernels_cpu ${_strata_gpu_runtime_target})

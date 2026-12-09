@@ -6182,27 +6182,37 @@ static bool g_w6nl_ladder_uploaded_flag = false;
 
 bool w6nl_ladder_uploaded() noexcept { return g_w6nl_ladder_uploaded_flag; }
 
-// Uploads the pack ladder to the device globals above on every visible device (the peer/remote cards read
-// the same symbol).  Call at setup, not inside a graph capture; the launch path never touches this.
+// Uploads the pack ladder to the device globals above on the CURRENT device only.  Call at setup, with the
+// primary device current and before any graph capture; the launch path never touches this.  An earlier form
+// looped over every visible device: on a 2-GPU box whose second card has no image for this TU (bazzite's
+// gfx1036 iGPU) that failed with "invalid kernel file", and the failed device-1 memcpy then poisoned the
+// device-0 launches that followed ("invalid resource handle").  So: current device, loud on failure.
+// Multi-GPU caveat (slice 1 is single-GPU): g_w6nl_ladder_uploaded() is a PROCESS-wide flag, but the ladder
+// bytes live PER DEVICE.  A peer/remote card that runs w6nl kernels needs its own w6nl_ladder_upload() while
+// IT is current before its first w6nl launch, or its kernels read zeros (the host gate cannot see that).
+// g_w6nl_ladder_ready is written but never read on the launch path: its memcpy is the per-device symbol-
+// presence check (a card without this TU's image fails here, loudly, instead of running zeros later).
 bool w6nl_ladder_upload(const float* host64) {
     if (host64 == nullptr) return false;
-    int cur = 0, ndev = 0;
-    cudaGetDevice(&cur);
-    if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev <= 0) {
+    int cur = -1;
+    if (cudaGetDevice(&cur) != cudaSuccess || cur < 0) {
+        std::fprintf(stderr, "w6nl_ladder_upload: no current CUDA device\n");
         (void) cudaGetLastError();
         return false;
     }
-    bool ok = true;
-    for (int d = 0; d < ndev; ++d) {
-        cudaSetDevice(d);
-        const int one = 1;
-        ok = cudaMemcpyToSymbol(g_w6nl_ladder, host64, 64 * sizeof(float)) == cudaSuccess && ok;
-        ok = cudaMemcpyToSymbol(g_w6nl_ladder_ready, &one, sizeof(int)) == cudaSuccess && ok;
+    const int one = 1;
+    const cudaError_t e1 = cudaMemcpyToSymbol(g_w6nl_ladder, host64, 64 * sizeof(float));
+    const cudaError_t e2 = cudaMemcpyToSymbol(g_w6nl_ladder_ready, &one, sizeof(int));
+    if (e1 != cudaSuccess || e2 != cudaSuccess) {
+        std::fprintf(stderr, "w6nl_ladder_upload: device %d: %s%s%s (upload the ladder on each w6nl device while it is current)\n",
+                     cur, cudaGetErrorString(e1 != cudaSuccess ? e1 : e2),
+                     e1 != cudaSuccess && e2 != cudaSuccess ? ", " : "",
+                     e1 != cudaSuccess && e2 != cudaSuccess ? cudaGetErrorString(e2) : "");
+        (void) cudaGetLastError();   // clear the sticky error so later launches are not poisoned
+        return false;
     }
-    cudaSetDevice(cur);
-    (void) cudaGetLastError();
-    if (ok) g_w6nl_ladder_uploaded_flag = true;
-    return ok;
+    g_w6nl_ladder_uploaded_flag = true;
+    return true;
 }
 
 void iq_mmvq(int t, const void* w, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream) {

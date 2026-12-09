@@ -44,8 +44,19 @@ Weights must therefore be fitted/stored in exactly that rotated basis.
 
 ## Verification (coordinator, bazzite)
 
+At the pilot geometry (Qwen4-35B-A3B: n_embd 2048, expert FF 512 — the binary's 2560/640 defaults
+are Flash-Next's; w6nl pairs must run at 2048/512):
+
 ```
-native_expert_parity --synthetic w6nl/q6_K w6nl/q8_0 w6nl/w6nl
-expert_layout_test <tests/data/native_experts>
+Q4KQ_PARITY_EMBD=2048 Q4KQ_PARITY_FF=512 native_expert_parity --synthetic w6nl/q6_K w6nl/q8_0 w6nl/w6nl
+# or via ctest (registered with the env already set):
+ctest -R 'native_expert_parity_w6nl|native_expert_parity_refuses_w6nl|expert_layout_test' --output-on-failure
+expert_layout_test <tests/data/native_experts>   # section 4 is build-geometry-agnostic; sections 1-3 need a 2560/640-geometry build
 ```
-Plus the production A/B (decode tok/s, pool ms, prompt tok/s, `quant_quality` vs UD-Q6_K_XL).
+Expected: all kernel-level asserts strict (gpu acts bitwise, dot_ref, width invariance, decode-once,
+dequantizers); the float-reference summary legs sit ~4e-2 (E4M3 activation error on synthetic random data,
+cpu-gpu ~1e-7) under the 6e-2 per-150 bound. Plus the production A/B (decode tok/s, pool ms, prompt tok/s,
+`quant_quality` vs UD-Q6_K_XL).
+
+Multi-GPU note: `w6nl_ladder_upload` covers the current device only — a peer/remote card running w6nl
+kernels needs its own upload while it is current (slice 1 is single-GPU; see iq_kernels.cu).

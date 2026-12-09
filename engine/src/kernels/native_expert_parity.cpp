@@ -588,8 +588,14 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
     }
     const double ec = rel(got_c, ref), eg = rel(got_g, ref), ecg = rel(got_c, got_g);
     // Q5_0 down used to sit at 2.1e-2 .. 3.1e-2 (the offset from the original activation sum); with the quantized sum it is as accurate as the rest
-    const double gpu_limit = f.d_type == 6 ? 1.8e-2 : 3e-2;
-    const bool ok = ec < 3e-2 && eg < gpu_limit && std::isfinite(ec) && std::isfinite(eg);
+    // w6nl (150): the rotated-E4M3 activations carry 3 mantissa bits, so BOTH legs sit ~4e-2 against the
+    // full-precision reference on synthetic random data even when every kernel is exact (cpu-gpu agree to
+    // ~1e-7: a format property, not a kernel bug).  The summary bound for any pair with a w6nl role is 6e-2;
+    // every kernel-level assert above (gpu acts bitwise, dot_ref, width invariance, decode-once, dequantizers)
+    // stays strict.
+    const double ref_limit = (f.gu_type == 150 || f.d_type == 150) ? 6e-2 : 3e-2;
+    const double gpu_limit = (f.gu_type == 150 || f.d_type == 150) ? 6e-2 : (f.d_type == 6 ? 1.8e-2 : 3e-2);
+    const bool ok = ec < ref_limit && eg < gpu_limit && std::isfinite(ec) && std::isfinite(eg);
     std::printf("%-9s %-8s/%-7s blob %8zu  cpu rel %.2e  gpu rel %.2e  cpu-gpu %.2e  %s\n", label.c_str(),
                 tname(f.gu_type), tname(f.d_type), f.bytes, ec, eg, ecg,
                 ok ? "ok" : "FAIL");

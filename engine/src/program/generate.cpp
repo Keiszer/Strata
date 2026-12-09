@@ -5875,8 +5875,9 @@ int main(int argc, char** argv) {
 #endif
         }
 #if !defined(STRATA_GPU_METAL)
-        // w6nl (v6 packs): upload the pack ladder to the device globals every w6nl kernel reads, on every
-        // visible device (the peer/remote cards included).  Before any graph capture; the launch path is clean.
+        // w6nl (v6 packs): upload the pack ladder to the current device's globals every w6nl kernel reads.
+        // Current device only (single-GPU pilot): a peer/remote card running w6nl kernels needs its own upload
+        // while it is current (see w6nl_ladder_upload's caveat).  Before any graph capture; the launch path is clean.
         if (lay.native) {
             bool w6 = false;
             for (const auto& f : lay.fmt) w6 = w6 || f.gu_type == strata::quant::kW6nlType || f.d_type == strata::quant::kW6nlType;

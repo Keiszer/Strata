@@ -26,8 +26,11 @@ void quantize_q8_1_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y,
 /// (scale amax/448).  y is n_rows * n_cols/128 blocks of 144 bytes - exactly the q8_1 byte count, so the
 /// grouped kernels' activation buffers and scratch serve both.  n_cols must be a multiple of 128.
 void quantize_w6nl_act_rows(const float* x, int64_t n_rows, int64_t n_cols, void* y, void* stream);
-/// Uploads the pack's 64-entry w6nl ladder to the device globals on every visible device.  Call at setup
-/// (before any w6nl grouped/dequant launch), never inside a graph capture; false when there is no device.
+/// Uploads the pack's 64-entry w6nl ladder to the device globals on the CURRENT device only.  Call at setup
+/// (primary device current, before any graph capture), never inside a capture; false when there is no current
+/// device or the copy fails (loud, and the sticky CUDA error cleared so later launches are not poisoned).
+/// Slice 1 is single-GPU: a peer/remote card that runs w6nl kernels needs its own upload while IT is current
+/// (the uploaded flag is process-wide, the bytes are per-device) — see the caveat on w6nl_ladder_upload.
 bool w6nl_ladder_upload(const float* host64);
 /// Whether w6nl_ladder_upload has succeeded in this process (the grouped/dequant entries refuse before it).
 bool w6nl_ladder_uploaded() noexcept;

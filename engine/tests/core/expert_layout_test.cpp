@@ -396,24 +396,40 @@ void arena() {
 }
 
 // ---- 4. w6nl packs (v6): the ladder file, the hadamard decoupling, and the folded-w6nl refusal
+// Geometry note: the loader sizes every layer at the BUILD geometry (strata::kernels::cpu::H/FF: 2560/640
+// Flash-Next, 2048/512 q4_lite), so the manifest blobs are computed at build geometry and the w6nl layer
+// uses Q8_0 down (whole 32-blocks at any FF — Q6_K down needs whole 256-blocks, i.e. FF 512 only).  The
+// pilot's real geometry (150/14 at 2048/512) is pinned by direct native_fmt calls below, which need no loader.
 void w6nl_layout() {
     using strata::kernels::cpu::native_fmt;
+    namespace cpu = strata::kernels::cpu;
     float ladder[64];
     for (int i = 0; i < 64; ++i) ladder[i] = i < 32 ? (float) (i + 1) : -(float) (i - 31);
     strata::quant::w6nl_set_ladder(ladder);   // so native_fmt can size the w6nl formats below
-    strata::kernels::cpu::NativeFmt fw6, fq6;
+    strata::kernels::cpu::NativeFmt fw6, fq6, fpilot;
     std::string err;
-    if (!native_fmt(150, 14, 2560, 640, fw6, err) || !native_fmt(12, 7, 2560, 640, fq6, err)) {
-        check(false, "w6nl/Q6_K and Q4_K/Q5_1 native formats: " + err);
+    if (!native_fmt(150, 8, cpu::H, cpu::FF, fw6, err) || !native_fmt(12, 7, cpu::H, cpu::FF, fq6, err)) {
+        check(false, "w6nl/Q8_0 and Q4_K/Q5_1 native formats at build geometry: " + err);
         return;
     }
-    check(fw6.gu_row == strata::quant::w6nl_row_bytes(2560) && fw6.act_bytes == (size_t) (2560 / 128) * 144,
+    // the pilot's real pack geometry (Qwen4-35B-A3B: 2048/512, gate/up w6nl + Q6_K down): must size cleanly.
+    // (At 2560/640 this pair is correctly refused — Q6_K down needs whole 256-blocks, 640 is not one — which
+    // is why the synthetic/parity w6 tests run at 2048/512, not at the binary's 2560/640 defaults.)
+    const bool pilot_ok = native_fmt(150, 14, 2048, 512, fpilot, err);
+    check(pilot_ok && fpilot.gu_row == strata::quant::w6nl_row_bytes(2048) &&
+                  fpilot.d_row == strata::quant::row_bytes(14, 512),
+          "pilot geometry native_fmt(150,14,2048,512): w6nl rows + Q6_K down rows" + (pilot_ok ? "" : ": " + err));
+    std::string err640;
+    strata::kernels::cpu::NativeFmt bad;
+    check(!native_fmt(150, 14, 2560, 640, bad, err640),
+          "native_fmt(150,14,2560,640) is refused (Q6_K down needs whole 256-blocks)");
+    check(fw6.gu_row == strata::quant::w6nl_row_bytes(cpu::H) && fw6.act_bytes == (size_t) (cpu::H / 128) * 144,
           "w6nl row/activation sizes (codes-then-scales row, 144 B per 128 activation block)");
     const int64_t ne = 2;
     auto manifest6 = [&](int64_t blob0) {
         return std::string("# strata native experts v6: layer gu_type d_type offset blob_bytes gate_off up_off down_off "
                            "(n_expert 2, total " + std::to_string((fw6.bytes + fq6.bytes) * ne) + ")\n") +
-               "0 150 14 0 " + std::to_string(blob0) + " 100 200 300\n" +
+               "0 150 8 0 " + std::to_string(blob0) + " 100 200 300\n" +
                "1 12 7 " + std::to_string(blob0 * ne) + " " + std::to_string(fq6.bytes) + " 400 500 600\n";
     };
     auto write_ladder = [&](const fs::path& dir, size_t bytes = 64 * sizeof(float)) {
@@ -428,9 +444,9 @@ void w6nl_layout() {
         const bool ok = load(d.path, 2, ne, err);
         const ExpertLayout& L = strata::kernels::cpu::expert_layout();
         const float* got = strata::quant::w6nl_ladder();
-        check(ok && L.version == 6 && L.fmt[0].gu_type == 150 && L.fmt[0].d_type == 14 && L.fmt[1].gu_type == 12 &&
+        check(ok && L.version == 6 && L.fmt[0].gu_type == 150 && L.fmt[0].d_type == 8 && L.fmt[1].gu_type == 12 &&
                   L.fmt[0].w6_ladder != nullptr && got != nullptr && std::memcmp(got, ladder, sizeof ladder) == 0,
-              "v6: w6nl/Q6_K + Q4_K/Q5_1 loads without hadamard.txt, ladder from the pack" + (ok ? "" : ": " + err));
+              "v6: w6nl/Q8_0 + Q4_K/Q5_1 loads without hadamard.txt, ladder from the pack" + (ok ? "" : ": " + err));
     }
     {   // v6 without the ladder file: refused in native_fmt, cleanly
         TempDir d;
