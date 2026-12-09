@@ -23,6 +23,9 @@
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/cpu/hadamard.hpp"
 #include "strata/kernels/cpu/tq_cpu.hpp"
+#include "strata/quant/dequant.hpp"   // w6nl's oracle (ggml has no type-150 traits)
+#include "strata/quant/dot.hpp"       // dot_ref for the w6nl CPU self-check
+#include "strata/quant/w6nl.hpp"
 #include "ggml-cpu.h"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/ngram.hpp"
@@ -57,6 +60,17 @@ static double rel(const std::vector<float>& a, const std::vector<float>& b) {
     return n / (d + 1e-30);
 }
 
+// ggml_type_name reads past ggml's table at 150 (w6nl is pack-local, above GGML_TYPE_COUNT).
+static const char* tname(int t) { return t == 150 ? "W6NL" : ggml_type_name((ggml_type) t); }
+
+// The synthetic w6nl ladder: the published Radiance magnitudes (test fixture only - the engine reads its
+// ladder from the pack, w6nl_ladder.bin; this stands in for that file's contents).
+static const float kW6SyntheticLadder[64] = {
+    0.875f, 2.75f, 4.5f, 6.0f, 6.5f, 7.0f, 7.5f, 8.0f, 9.f, 10.f, 11.f, 12.f, 13.f, 14.f, 15.f, 16.f,
+    18.f, 20.f, 22.f, 24.f, 26.f, 28.f, 30.f, 32.f, 36.f, 40.f, 44.f, 48.f, 52.f, 56.f, 60.f, 64.f,
+    -0.875f, -2.75f, -4.5f, -6.0f, -6.5f, -7.0f, -7.5f, -8.0f, -9.f, -10.f, -11.f, -12.f, -13.f, -14.f, -15.f, -16.f,
+    -18.f, -20.f, -22.f, -24.f, -26.f, -28.f, -30.f, -32.f, -36.f, -40.f, -44.f, -48.f, -52.f, -56.f, -60.f, -64.f};
+
 
 namespace {
 constexpr int NT = 3, E = 7;
@@ -66,15 +80,28 @@ int64_t H = 2560, FF = 640;   // Q4KQ_PARITY_EMBD / Q4KQ_PARITY_FF override them
 int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int seed, const std::string& label,
                cudaStream_t s) {
     int failures = 0;
+    if ((f.gu_type == 150 && f.had_gu) || (f.d_type == 150 && f.had_d)) {   // layout load refuses this pairing
+        std::printf("%s: w6nl role Hadamard-folded - refused by construction (see the layout test)\n", label.c_str());
+        return 1;
+    }
     // (a) the float reference
-    const auto* tg = ggml_get_type_traits((ggml_type) f.gu_type);
-    const auto* td = ggml_get_type_traits((ggml_type) f.d_type);
+    const auto* tg = f.gu_type == 150 ? nullptr : ggml_get_type_traits((ggml_type) f.gu_type);
+    const auto* td = f.d_type == 150 ? nullptr : ggml_get_type_traits((ggml_type) f.d_type);
+    auto to_float_any = [&](int type, const uint8_t* src, float* dst, int64_t n) {
+        if (type == 150) {
+            if (!strata::quant::dequant_row(strata::quant::Type::W6NL, src, dst, n)) ++failures;
+        } else {
+            ggml_get_type_traits((ggml_type) type)->to_float(src, dst, n);
+        }
+    };
+    (void) tg;
+    (void) td;
     std::vector<float> G((size_t) FF * H), U((size_t) FF * H), D((size_t) H * FF);
     for (int64_t r = 0; r < FF; ++r) {
-        tg->to_float(blob.data() + r * f.gu_row, G.data() + r * H, H);
-        tg->to_float(blob.data() + f.up_off + r * f.gu_row, U.data() + r * H, H);
+        to_float_any(f.gu_type, blob.data() + r * f.gu_row, G.data() + r * H, H);
+        to_float_any(f.gu_type, blob.data() + f.up_off + r * f.gu_row, U.data() + r * H, H);
     }
-    for (int64_t r = 0; r < H; ++r) td->to_float(blob.data() + f.down_off + r * f.d_row, D.data() + r * FF, FF);
+    for (int64_t r = 0; r < H; ++r) to_float_any(f.d_type, blob.data() + f.down_off + r * f.d_row, D.data() + r * FF, FF);
     const std::vector<float> G_raw(G), U_raw(U), D_raw(D);
     if (f.tail_off) {   // the blob's scales, as the engine applies them (gate and up as read, down on its output)
         float tail[4];
@@ -91,6 +118,7 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
     // APR (--hadamard): the folded expert's reference takes H (s * x) and H (s * h), as llama.cpp's graph does
     std::vector<float> xr(x);
     if (f.had_gu) for (int k = 0; k < NT; ++k) cpu::hadamard_rotate(xr.data() + k * H, (int) H, f.had_block, f.gu_signs);
+    if (f.gu_type == 150) for (int k = 0; k < NT; ++k) strata::quant::w6nl_fwht128(xr.data() + k * H, H);   // w6nl's own rotation
     for (int k = 0; k < NT; ++k) {
         std::vector<float> h(FF);
         for (int64_t r = 0; r < FF; ++r) {
@@ -99,6 +127,7 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
             h[r] = (float) (g / (1.0 + std::exp(-g)) * u);
         }
         if (f.had_d) cpu::hadamard_rotate(h.data(), (int) FF, f.had_block, f.d_signs);
+        if (f.d_type == 150) strata::quant::w6nl_fwht128(h.data(), FF);   // w6nl down: the same rotation on h
         for (int64_t r = 0; r < H; ++r) {
             double o = 0;
             for (int64_t i = 0; i < FF; ++i) o += (double) D[r * FF + i] * h[i];
@@ -200,6 +229,34 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
             op[k] = got_c.data() + k * H;
         }
         cpu::native_down_rows(f, blob.data(), hp, NT, op, 0, (int) H);
+        // w6nl: the activation bytes are the rotated-E4M3 image (bitwise vs the quant layer's reference), and
+        // dot_ref against a double sum over the dequant oracle's weights + the decoded activations.
+        if (f.gu_type == 150) {
+            std::vector<uint8_t> want_act(cpu::kNativeActBytes);
+            strata::quant::quantize_w6nl_act_ref(x.data(), want_act.data(), H);
+            const bool same = std::memcmp(want_act.data(), act[0].data(), f.act_bytes) == 0;
+            std::printf("          w6nl cpu acts vs quantize_w6nl_act_ref: %s\n", same ? "bitwise equal" : "MISMATCH");
+            if (!same) ++failures;
+            const auto* blk = (const strata::quant::W6ActBlock*) act[0].data();
+            for (int64_t r : {0, 1, FF - 1}) {
+                double want = 0;
+                for (int64_t k = 0; k < H; ++k)
+                    want += (double) G[(size_t) r * H + k] *
+                            (double) (strata::quant::e4m3_decode_full(blk[k >> 7].q[k & 127]) * blk[k >> 7].scale);
+                float got = 0;
+                strata::quant::dot_ref(strata::quant::Type::W6NL, (int) H, &got, blob.data() + (size_t) r * f.gu_row, act[0].data());
+                const double e = std::fabs((double) got - want) / (std::fabs(want) + 1e-30);
+                std::printf("          w6nl dot_ref row %lld vs double dequant sum: rel %.2e\n", (long long) r, e);
+                if (!(e < 1e-5)) ++failures;
+            }
+        }
+        if (f.d_type == 150) {
+            std::vector<uint8_t> want_h(cpu::kNativeHBytes);
+            strata::quant::quantize_w6nl_act_ref(ff[0].data(), want_h.data(), FF);
+            const bool same = std::memcmp(want_h.data(), hq[0].data(), f.h_bytes) == 0;
+            std::printf("          w6nl cpu h vs quantize_w6nl_act_ref: %s\n", same ? "bitwise equal" : "MISMATCH");
+            if (!same) ++failures;
+        }
         {   // #152: a token's rows must not depend on how many tokens share the call - each token alone (nt = 1)
             // against its row of the NT-token call above, bit for bit, gate/up and down
             size_t gu_diff = 0, dn_diff = 0;
@@ -423,7 +480,22 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
             std::printf("          gpu hadamard_rows_f16 vs cpu float rotation: rel %.2e\n", rel(xf, xr));
             if (!(rel(xf, xr) < 2e-3)) ++failures;
         }
-        strata::kernels::quantize_q8_1_rows((const float*) dx, NT, H, dxq, s);
+        if (f.gu_type == 150) {   // w6nl: rotated E4M3 activations (dx still holds the unrotated x)
+            strata::kernels::quantize_w6nl_act_rows((const float*) dx, NT, H, dxq, s);
+            cudaStreamSynchronize(s);
+            std::vector<uint8_t> gact((size_t) NT * H / 32 * 36);
+            cudaMemcpy(gact.data(), dxq, gact.size(), cudaMemcpyDeviceToHost);
+            bool same = true;
+            for (int k = 0; k < NT; ++k) {
+                std::vector<uint8_t> want(cpu::kNativeActBytes);
+                cpu::native_quant_act(f, x.data() + (size_t) k * H, want.data());
+                same = same && std::memcmp(gact.data() + (size_t) k * f.act_bytes, want.data(), f.act_bytes) == 0;
+            }
+            std::printf("          w6nl gpu acts vs cpu acts: %s (%zu bytes/token)\n", same ? "bitwise equal" : "MISMATCH", f.act_bytes);
+            if (!same) ++failures;
+        } else {
+            strata::kernels::quantize_q8_1_rows((const float*) dx, NT, H, dxq, s);
+        }
         strata::kernels::native_expert_grouped(L, dptr, dstart, dn, ddst, dtok, 1, NT, dxq, dscr, dout, s);
         cudaStreamSynchronize(s);
         cudaMemcpy(got_g.data(), dout, got_g.size() * 4, cudaMemcpyDeviceToHost);
@@ -468,12 +540,17 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
             double dq_err = 0.0;
             size_t differ = 0, h_differ = 0, h_shown = 0;
             long h_maxulp = 0;
-            const struct { const uint8_t* src; int type; const std::vector<float>* want; } mats[3] = {
-                {(const uint8_t*) dblob, f.gu_type, &G_raw}, {(const uint8_t*) dblob + f.up_off, f.gu_type, &U_raw},
-                {(const uint8_t*) dblob + f.down_off, f.d_type, &D_raw}};
+            const struct { const uint8_t* src; int type; const std::vector<float>* want; int64_t rows, cols; } mats[3] = {
+                {(const uint8_t*) dblob, f.gu_type, &G_raw, FF, H}, {(const uint8_t*) dblob + f.up_off, f.gu_type, &U_raw, FF, H},
+                {(const uint8_t*) dblob + f.down_off, f.d_type, &D_raw, H, FF}};
             for (const auto& m : mats) {
-                strata::kernels::iq_dequant_f32(m.type, m.src, FF * H, dq, s);
-                strata::kernels::iq_dequant_f16(m.type, m.src, FF * H, dh, s);
+                if (m.type == 150) {   // w6nl: the row-geometry dequantizers (the flat entries refuse 150)
+                    strata::kernels::iq_dequant_w6nl_f32(m.src, m.rows, m.cols, dq, s);
+                    strata::kernels::iq_dequant_w6nl_f16(m.src, m.rows, m.cols, dh, s);
+                } else {
+                    strata::kernels::iq_dequant_f32(m.type, m.src, FF * H, dq, s);
+                    strata::kernels::iq_dequant_f16(m.type, m.src, FF * H, dh, s);
+                }
                 cudaStreamSynchronize(s);
                 cudaMemcpy(got_dq.data(), dq, got_dq.size() * 4, cudaMemcpyDeviceToHost);
                 cudaMemcpy(got_h.data(), dh, got_h.size() * 2, cudaMemcpyDeviceToHost);
@@ -487,13 +564,17 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
                     }
                 }
             }
-            // the gate matrix as an embedding table of FF rows of H values
+            // the gate matrix as an embedding table of FF rows of H values (skipped for w6nl: not an embed format)
+            size_t emb_differ = 0;
+            if (f.gu_type == 150) {
+                std::printf("          w6nl: embedding-rows check skipped (type 150 is experts-only)\n");
+            } else {
             strata::kernels::iq_embed_rows(f.gu_type, dblob, f.gu_row, dtk, FF, H, dq, s);
             cudaStreamSynchronize(s);
             cudaMemcpy(got_dq.data(), dq, got_dq.size() * 4, cudaMemcpyDeviceToHost);
-            size_t emb_differ = 0;
             for (int64_t r = 0; r < FF; ++r)
                 emb_differ += std::memcmp(got_dq.data() + r * H, G_raw.data() + (FF - 1 - r) * H, (size_t) H * 4) != 0;
+            }
             cudaFree(dq); cudaFree(dh); cudaFree(dtk);
             std::printf("          GPU dequant vs ggml to_float: rel %.2e, %zu of %lld values differ in any bit; fp16 of "
                         "it: %zu differ (max %ld ulp); embedding rows: %zu of %lld differ\n", dq_err, differ, (long long) (3 * FF * H),
@@ -510,7 +591,7 @@ int check_blob(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, int se
     const double gpu_limit = f.d_type == 6 ? 1.8e-2 : 3e-2;
     const bool ok = ec < 3e-2 && eg < gpu_limit && std::isfinite(ec) && std::isfinite(eg);
     std::printf("%-9s %-8s/%-7s blob %8zu  cpu rel %.2e  gpu rel %.2e  cpu-gpu %.2e  %s\n", label.c_str(),
-                ggml_type_name((ggml_type) f.gu_type), ggml_type_name((ggml_type) f.d_type), f.bytes, ec, eg, ecg,
+                tname(f.gu_type), tname(f.d_type), f.bytes, ec, eg, ecg,
                 ok ? "ok" : "FAIL");
     return failures + (ok ? 0 : 1);
 }
@@ -549,7 +630,10 @@ void bench_decode(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, con
     cudaMemcpy(dn, &n, 4, cudaMemcpyHostToDevice);
     cudaMemcpy(ddst, idx, sizeof idx, cudaMemcpyHostToDevice);
     cudaMemcpy(dtok, idx, sizeof idx, cudaMemcpyHostToDevice);
-    strata::kernels::quantize_q8_1_rows(dx, TOP, H, dxq, s);
+    if (f.gu_type == 150)
+        strata::kernels::quantize_w6nl_act_rows(dx, TOP, H, dxq, s);
+    else
+        strata::kernels::quantize_q8_1_rows(dx, TOP, H, dxq, s);
     std::vector<std::vector<unsigned long long>> sets;   // the pointer sets, one per pool position
     for (int k = 0; k < POOL; ++k) {
         std::vector<unsigned long long> v(TOP);
@@ -582,7 +666,7 @@ void bench_decode(const cpu::NativeFmt& f, const std::vector<uint8_t>& blob, con
     std::sort(us.begin(), us.end());
     const double med = us[us.size() / 2];
     std::printf("BENCH %-8s/%-7s decode top-%d x1 token: median %.1f us per call (min %.1f, max %.1f), %.0f GB/s of expert weights\n",
-                ggml_type_name((ggml_type) f.gu_type), ggml_type_name((ggml_type) f.d_type), TOP, med, us.front(), us.back(),
+                tname(f.gu_type), tname(f.d_type), TOP, med, us.front(), us.back(),
                 (double) TOP * blob.size() / med / 1e3);
     cudaFree(dpool); cudaFree(dx); cudaFree(dxq); cudaFree(dscr); cudaFree(dout); cudaFree(dptr);
     cudaFree(dstart); cudaFree(dn); cudaFree(ddst); cudaFree(dtok);
@@ -593,8 +677,9 @@ int type_of(std::string name) {
     for (auto& c : name) c = (char) std::tolower((unsigned char) c);
     // The trellis types sit above GGML_TYPE_COUNT on an upstream ggml (the overlay adds them to ggml-cuda, not to the
     // type table), so ggml_type_name cannot resolve them: name them here, as the engine's own type ids do.
+    // w6nl (150) likewise: pack-local, its oracle is the quant layer's dequant_row, not ggml's to_float.
     static const struct { const char* n; int t; } trellis[] = {{"tq2_t", 144}, {"tqk6", 145}, {"tqk7", 146},
-                                                              {"tqp5", 147}, {"tqp6", 148}, {"tqp7", 149}};
+                                                              {"tqp5", 147}, {"tqp6", 148}, {"tqp7", 149}, {"w6nl", 150}};
     for (const auto& e : trellis) if (name == e.n) return e.t;
     for (int t = 0; t < GGML_TYPE_COUNT; ++t) {
         const char* n = ggml_type_name((ggml_type) t);
@@ -612,6 +697,26 @@ std::vector<uint8_t> synthetic_blob(const cpu::NativeFmt& f, int seed) {
     std::mt19937 rng(seed);
     std::normal_distribution<float> nd(0.f, 1.f);
     auto quant = [&](int type, int64_t rows, int64_t cols, uint8_t* dst) {
+        if (type == 150) {   // w6nl: ggml cannot quantize it - write codes+scales directly (quant/w6nl.hpp)
+            const size_t rb = strata::quant::w6nl_row_bytes(cols);
+            std::uniform_int_distribution<int> code_d(0, 63);
+            std::uniform_real_distribution<float> jit(0.7f, 1.3f);
+            std::vector<uint8_t> codes((size_t) cols);
+            for (int64_t r = 0; r < rows; ++r) {
+                uint8_t* row = dst + (size_t) r * rb;
+                std::memset(row, 0, rb);
+                for (int64_t k = 0; k < cols; ++k) codes[(size_t) k] = (uint8_t) code_d(rng);
+                for (int64_t k = 0; k < cols; ++k) {
+                    const int64_t bit = k * 6;
+                    row[bit >> 3] |= (uint8_t) (codes[(size_t) k] << (bit & 7));
+                    row[(bit >> 3) + 1] |= (uint8_t) (codes[(size_t) k] >> (8 - (bit & 7)));
+                }
+                const float base = 6.0f * (0.5f + (float) (r % 7) / 7.0f);
+                for (int64_t g = 0; g < cols / 64; ++g)
+                    row[(cols * 6) / 8 + g] = strata::quant::e4m3_encode(base * jit(rng));
+            }
+            return;
+        }
         std::vector<float> w((size_t) (rows * cols));
         for (int64_t r = 0; r < rows; ++r) {
             const float scale = 0.02f * (0.5f + (float) (r % 7) / 7.0f);
@@ -864,8 +969,8 @@ int check_load(const char* pack, const char* gguf) {
                  std::to_string(f.d_type));
     }
     std::printf("  experts: native_experts.txt v%d, %zu layers (%s/%s ...), %.2f GiB; hadamard block %d, %d layers folded\n",
-                lay.version, lay.fmt.size(), ggml_type_name((ggml_type) lay.fmt[0].gu_type),
-                ggml_type_name((ggml_type) lay.fmt[0].d_type), lay.total / 1073741824.0, hs.block, folded);
+                lay.version, lay.fmt.size(), tname(lay.fmt[0].gu_type),
+                tname(lay.fmt[0].d_type), lay.total / 1073741824.0, hs.block, folded);
     if (!strata::core::check_experts_gguf(gguf, lay, err)) fail("check_experts_gguf: " + err);
     else std::printf("  check_experts_gguf: ok\n");
     const std::vector<std::string> shards = strata::gguf_split_paths(gguf);
@@ -968,10 +1073,23 @@ int main(int argc, char** argv) {
             // ggml (the MMQ overlay) has no traits for the trellis types (they sit above GGML_TYPE_COUNT), so the
             // check needs a ggml that carries them (a build with -DSTRATA_ORACLE_GGML_DIR=<the agention llama.cpp>): skip it
             // here with a message instead of reading past the type table.
-            if (gu >= (int) GGML_TYPE_COUNT || dn >= (int) GGML_TYPE_COUNT) {   // (ggml_type_name of an id past the table is not a null pointer: it reads past it)
+            if ((gu >= (int) GGML_TYPE_COUNT && gu != 150) || (dn >= (int) GGML_TYPE_COUNT && dn != 150)) {   // (ggml_type_name of an id past the table is not a null pointer: it reads past it; w6nl/150 uses the quant layer's oracle instead)
                 std::printf("%s: skipped (this ggml has no trellis type traits: the check needs STRATA_ORACLE_GGML_DIR=<a "
                             "llama.cpp with the trellis types>)\n", arg.c_str());
                 continue;
+            }
+            if (had && (gu == 150 || dn == 150)) {   // a folded w6nl role is refused at layout load; there is no folded synthetic reference
+                std::printf("%s: w6nl pair under --synthetic-hadamard: refused by construction (the layout loader rejects folded w6nl roles)\n", arg.c_str());
+                ++failures;
+                continue;
+            }
+            if (gu == 150 || dn == 150) {   // the synthetic pack's ladder file, stand-in: load + upload once
+                strata::quant::w6nl_set_ladder(kW6SyntheticLadder);
+                if (!strata::kernels::w6nl_ladder_upload(kW6SyntheticLadder)) {
+                    std::printf("%s: w6nl ladder upload failed\n", arg.c_str());
+                    ++failures;
+                    continue;
+                }
             }
             if (gu < 0 || dn < 0 || !cpu::native_fmt(gu, dn, H, FF, f, err) ||
                 !strata::kernels::native_expert_supported(gu, dn, H, FF)) {

@@ -17,6 +17,7 @@
 #include "strata/core/pinned.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/cpu/native_expert.hpp"
+#include "strata/quant/w6nl.hpp"   // the pack ladder global the v6 loader fills
 
 #include <algorithm>
 #include <chrono>
@@ -393,6 +394,67 @@ void arena() {
                                                                                   strata::kernels::cpu::expert_layout(), err);
     check(ok && err.find("is not [640, 2560, 2]") != std::string::npos, "a down tensor of another shape is refused");
 }
+
+// ---- 4. w6nl packs (v6): the ladder file, the hadamard decoupling, and the folded-w6nl refusal
+void w6nl_layout() {
+    using strata::kernels::cpu::native_fmt;
+    float ladder[64];
+    for (int i = 0; i < 64; ++i) ladder[i] = i < 32 ? (float) (i + 1) : -(float) (i - 31);
+    strata::quant::w6nl_set_ladder(ladder);   // so native_fmt can size the w6nl formats below
+    strata::kernels::cpu::NativeFmt fw6, fq6;
+    std::string err;
+    if (!native_fmt(150, 14, 2560, 640, fw6, err) || !native_fmt(12, 7, 2560, 640, fq6, err)) {
+        check(false, "w6nl/Q6_K and Q4_K/Q5_1 native formats: " + err);
+        return;
+    }
+    check(fw6.gu_row == strata::quant::w6nl_row_bytes(2560) && fw6.act_bytes == (size_t) (2560 / 128) * 144,
+          "w6nl row/activation sizes (codes-then-scales row, 144 B per 128 activation block)");
+    const int64_t ne = 2;
+    auto manifest6 = [&](int64_t blob0) {
+        return std::string("# strata native experts v6: layer gu_type d_type offset blob_bytes gate_off up_off down_off "
+                           "(n_expert 2, total " + std::to_string((fw6.bytes + fq6.bytes) * ne) + ")\n") +
+               "0 150 14 0 " + std::to_string(blob0) + " 100 200 300\n" +
+               "1 12 7 " + std::to_string(blob0 * ne) + " " + std::to_string(fq6.bytes) + " 400 500 600\n";
+    };
+    auto write_ladder = [&](const fs::path& dir, size_t bytes = 64 * sizeof(float)) {
+        std::ofstream o(dir / "w6nl_ladder.bin", std::ios::binary);
+        o.write((const char*) ladder, bytes);
+    };
+    {   // v6 with the ladder: loads with NO hadamard.txt (the decoupling), ladder applied
+        TempDir d;
+        write_text(d.path / "native_experts.txt", manifest6((int64_t) fw6.bytes));
+        write_ladder(d.path);
+        strata::quant::w6nl_set_ladder(nullptr);   // the loader must load it from the pack, not inherit ours
+        const bool ok = load(d.path, 2, ne, err);
+        const ExpertLayout& L = strata::kernels::cpu::expert_layout();
+        const float* got = strata::quant::w6nl_ladder();
+        check(ok && L.version == 6 && L.fmt[0].gu_type == 150 && L.fmt[0].d_type == 14 && L.fmt[1].gu_type == 12 &&
+                  L.fmt[0].w6_ladder != nullptr && got != nullptr && std::memcmp(got, ladder, sizeof ladder) == 0,
+              "v6: w6nl/Q6_K + Q4_K/Q5_1 loads without hadamard.txt, ladder from the pack" + (ok ? "" : ": " + err));
+    }
+    {   // v6 without the ladder file: refused in native_fmt, cleanly
+        TempDir d;
+        write_text(d.path / "native_experts.txt", manifest6((int64_t) fw6.bytes));
+        check(!load(d.path, 2, ne, err) && err.find("ladder") != std::string::npos,
+              "v6 without w6nl_ladder.bin is refused (\"" + err.substr(0, 40) + "...\")");
+    }
+    {   // a truncated ladder is refused before any line is parsed
+        TempDir d;
+        write_text(d.path / "native_experts.txt", manifest6((int64_t) fw6.bytes));
+        write_ladder(d.path, 100);
+        check(!load(d.path, 2, ne, err) && err.find("64 little-endian") != std::string::npos,
+              "a truncated w6nl_ladder.bin is refused");
+    }
+    {   // v6 WITH hadamard.txt folding the w6nl layer: refused (w6nl rotates FWHT128, not the Hadamard fold)
+        TempDir d;
+        write_text(d.path / "native_experts.txt", manifest6((int64_t) fw6.bytes));
+        write_ladder(d.path);
+        write_text(d.path / "hadamard.txt", "# strata hadamard v1\nblock 128\nlayer 0 1 1 0\n");
+        check(!load(d.path, 2, ne, err) && err.find("w6nl") != std::string::npos,
+              "v6 + hadamard.txt folding a w6nl layer is refused (\"" + err.substr(0, 40) + "...\")");
+    }
+    strata::quant::w6nl_set_ladder(nullptr);   // leave no ladder behind for the other sections
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -418,6 +480,7 @@ int main(int argc, char** argv) {
     }
     real_packs(argv[1]);
     columns();
+    w6nl_layout();
     arena();
     std::printf(g_fail ? "expert_layout_test: %d FAILED\n" : "expert_layout_test: all passed\n", g_fail);
     return g_fail ? 1 : 0;
