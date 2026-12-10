@@ -466,6 +466,14 @@ bool mxfp4_inkernel_on() {
     }();
     return on;
 }
+// A folded launch failure is recoverable only when no kernel ran (precondition /
+// launch-configuration class): the stream then syncs clean and the in-kernel GEMM
+// can run on the same stream and pointers. An execution fault makes the sync fail
+// and stays fatal (the stream/context is poisoned; retrying would be unsafe).
+bool folded_stream_clean(cudaStream_t stream) {
+    (void) cudaGetLastError();   // a failed launch's error was already logged by the wrapper
+    return cudaStreamSynchronize(stream) == cudaSuccess;
+}
 void fp8_group_tiles(std::vector<Fp8GroupTile>& out, const uint8_t* w, float* y, int64_t t_start,
                      int64_t t_count, int64_t N, int64_t K, int64_t ldy) {
     const int64_t nN = N / 64, nM = (t_count + 255) / 256;
@@ -6042,8 +6050,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                                 1280, N, true, m.cs) ||
                                             !strata::prefill::mxfp4_folded_gu(m.x8 + o0 * N, blob_dev, blob_dev + f.up_off, m.wref,
                                                                               m.GU + o0 * 1280, ne, 1280, N, 1280, m.x8s + o0, m.cs)) {
-                                            err = "prefill: the MXFP4 folded gate/up GEMM did not launch";
-                                            return false;
+                                            if (folded_stream_clean(m.cs) &&
+                                                strata::prefill::mxfp4_gemm_gu(m.x8 + o0 * N, blob_dev, blob_dev + f.up_off, m.GU + o0 * 1280, ne, 1280,
+                                                                                N, 1280, m.x8s + o0, m.cs))
+                                                std::fprintf(stderr, "strata prefill: MXFP4 folded gate/up did not launch; fell back to the in-kernel GEMM\n");
+                                            else {
+                                                err = "prefill: the MXFP4 folded gate/up GEMM did not launch";
+                                                return false;
+                                            }
                                         }
                                     } else if (mxfp4_inkernel_on()) {
                                         const auto& f = lay.fmt[(size_t) l];
@@ -6070,8 +6084,14 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                                 N, 640, false, m.cs) ||
                                             !strata::prefill::mxfp4_folded_d(m.h8 + o0 * 640, blob_dev + f.down_off, m.wref,
                                                                              m.Dm + o0 * N, ne, N, 640, N, m.h8s + o0, m.cs)) {
-                                            err = "prefill: the MXFP4 folded down GEMM did not launch";
-                                            return false;
+                                            if (folded_stream_clean(m.cs) &&
+                                                strata::prefill::mxfp4_gemm_d(m.h8 + o0 * 640, blob_dev + f.down_off, m.Dm + o0 * N, ne, N, 640,
+                                                                                N, m.h8s + o0, m.cs))
+                                                std::fprintf(stderr, "strata prefill: MXFP4 folded down did not launch; fell back to the in-kernel GEMM\n");
+                                            else {
+                                                err = "prefill: the MXFP4 folded down GEMM did not launch";
+                                                return false;
+                                            }
                                         }
                                     } else if (mxfp4_inkernel_on()) {
                                         const auto& f = lay.fmt[(size_t) l];
@@ -7396,8 +7416,14 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                                                                     1280, N, true, cs) ||
                                 !strata::prefill::mxfp4_folded_gu(m.x8 + o * N, blob_dev, blob_dev + f.up_off, m.wref,
                                                                   m.GU + o * 1280, nr, 1280, N, 1280, m.x8s + o, cs)) {
-                                err = "prefill: the MXFP4 folded gate/up GEMM did not launch";
-                                return false;
+                                if (folded_stream_clean(cs) &&
+                                    strata::prefill::mxfp4_gemm_gu(m.x8 + o * N, blob_dev, blob_dev + f.up_off, m.GU + o * 1280, nr, 1280,
+                                                                     N, 1280, m.x8s + o, cs))
+                                    std::fprintf(stderr, "strata prefill: MXFP4 folded gate/up did not launch; fell back to the in-kernel GEMM\n");
+                                else {
+                                    err = "prefill: the MXFP4 folded gate/up GEMM did not launch";
+                                    return false;
+                                }
                             }
                         } else if (mxfp4_inkernel_on()) {
                             const auto& f = lay.fmt[(size_t) l];
@@ -7419,8 +7445,14 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                                                                     N, 640, false, cs) ||
                                 !strata::prefill::mxfp4_folded_d(m.h8 + o * 640, blob_dev + f.down_off, m.wref,
                                                                  m.Dm + o * N, nr, N, 640, N, m.h8s + o, cs)) {
-                                err = "prefill: the MXFP4 folded down GEMM did not launch";
-                                return false;
+                                if (folded_stream_clean(cs) &&
+                                    strata::prefill::mxfp4_gemm_d(m.h8 + o * 640, blob_dev + f.down_off, m.Dm + o * N, nr, N, 640,
+                                                                     N, m.h8s + o, cs))
+                                    std::fprintf(stderr, "strata prefill: MXFP4 folded down did not launch; fell back to the in-kernel GEMM\n");
+                                else {
+                                    err = "prefill: the MXFP4 folded down GEMM did not launch";
+                                    return false;
+                                }
                             }
                         } else if (mxfp4_inkernel_on()) {
                             const auto& f = lay.fmt[(size_t) l];
