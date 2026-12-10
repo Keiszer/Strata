@@ -7,6 +7,7 @@
 
 #include <cuda_runtime.h>
 
+#include <cstdlib>
 #include <cstring>
 
 #if defined(__HIPCC__)
@@ -434,9 +435,21 @@ __global__ void mxfp4_gemm_lds_d(const uint8_t* __restrict__ X, const uint8_t* _
 }
 
 
+// Prefetch helper for the lds4 kernels: fetch one k-step's four A fragments (64-row tiles)
+// into registers with the exact bounds/zero-fill of the staging loop.
+__device__ __forceinline__ void fetch_a4(const uint8_t* __restrict__ X, int K, int tb, int lr, int lk,
+                                         int k0p, int nm, int T, v2i z2, v2i (&dst)[4]) {
+#pragma unroll
+    for (int m = 0; m < 4; ++m) {
+        const int gr = tb + 64 * m + lr;
+        dst[m] = (m < nm && gr < T) ? ld8(X + (size_t) gr * K + k0p + lk) : z2;
+    }
+}
+
 // M-tile LDS kernel: one block owns 4 consecutive 64-row M tiles of one expert and dequantizes the
 // 64x16 B tile once per k step, then reuses it across all 4 M tiles.  This is the amortization the
 // per-64-row launch was missing (the B dequant, not the WMMA, dominates at small expert row counts).
+template <bool PREFETCH>
 __global__ void mxfp4_gemm_lds4_gu(const uint8_t* __restrict__ X, const uint8_t* __restrict__ gate,
                                    const uint8_t* __restrict__ up, float* __restrict__ Y, int T, int N, int K,
                                    int ldy, int row_bytes, const float* __restrict__ rs) {
@@ -457,20 +470,36 @@ __global__ void mxfp4_gemm_lds4_gu(const uint8_t* __restrict__ X, const uint8_t*
     for (int m = 0; m < 4; ++m)
 #pragma unroll
         for (int j = 0; j < 4; ++j) c[m][j] = (v8f) {0, 0, 0, 0, 0, 0, 0, 0};
+    v2i a_pref[4];
+    v2i b_pref = z2;
+    if (PREFETCH) {
+        b_pref = bfrag_gu(gate, up, n0 + lr, lk, row_bytes);
+        fetch_a4(X, K, tb, lr, lk, 0, nm, T, z2, a_pref);
+    }
     for (int k0 = 0; k0 < K; k0 += 16) {
-        const int n = n0 + lr;
-        const int src = n >> 1;
-        const uint8_t* base = ((n & 1) ? up : gate) + (size_t) src * row_bytes;
-        const int kk = k0 + lk, blk = kk >> 5, half = (kk >> 4) & 1;
-        const uint8_t* q = base + (size_t) blk * 17;
-        dequant8(Bs + lr * 16 + lk, q + 1 + (kk & 15), q[0], half);
+        if (PREFETCH) {
+            *reinterpret_cast<v2i*>(Bs + lr * 16 + lk) = b_pref;
 #pragma unroll
-        for (int m = 0; m < 4; ++m) {
-            const int gr = tb + 64 * m + lr;
-            const v2i av = (m < nm && gr < T) ? ld8(X + (size_t) gr * K + k0 + lk) : z2;
-            *reinterpret_cast<v2i*>(As[m] + lr * 16 + lk) = av;
+            for (int m = 0; m < 4; ++m) *reinterpret_cast<v2i*>(As[m] + lr * 16 + lk) = a_pref[m];
+        } else {
+            const int n = n0 + lr;
+            const int src = n >> 1;
+            const uint8_t* base = ((n & 1) ? up : gate) + (size_t) src * row_bytes;
+            const int kk = k0 + lk, blk = kk >> 5, half = (kk >> 4) & 1;
+            const uint8_t* q = base + (size_t) blk * 17;
+            dequant8(Bs + lr * 16 + lk, q + 1 + (kk & 15), q[0], half);
+#pragma unroll
+            for (int m = 0; m < 4; ++m) {
+                const int gr = tb + 64 * m + lr;
+                const v2i av = (m < nm && gr < T) ? ld8(X + (size_t) gr * K + k0 + lk) : z2;
+                *reinterpret_cast<v2i*>(As[m] + lr * 16 + lk) = av;
+            }
         }
         __syncthreads();
+        if (PREFETCH && k0 + 16 < K) {
+            b_pref = bfrag_gu(gate, up, n0 + lr, k0 + 16 + lk, row_bytes);
+            fetch_a4(X, K, tb, lr, lk, k0 + 16, nm, T, z2, a_pref);
+        }
         const v2i b0 = *reinterpret_cast<const v2i*>(Bs + brow * 16 + k8);
         const v2i b1 = *reinterpret_cast<const v2i*>(Bs + (brow + 16) * 16 + k8);
 #pragma unroll
@@ -510,6 +539,7 @@ __global__ void mxfp4_gemm_lds4_gu(const uint8_t* __restrict__ X, const uint8_t*
     }
 }
 
+template <bool PREFETCH>
 __global__ void mxfp4_gemm_lds4_d(const uint8_t* __restrict__ X, const uint8_t* __restrict__ down,
                                   float* __restrict__ Y, int T, int N, int K, int ldy, int row_bytes,
                                   const float* __restrict__ rs) {
@@ -530,19 +560,35 @@ __global__ void mxfp4_gemm_lds4_d(const uint8_t* __restrict__ X, const uint8_t* 
     for (int m = 0; m < 4; ++m)
 #pragma unroll
         for (int j = 0; j < 4; ++j) c[m][j] = (v8f) {0, 0, 0, 0, 0, 0, 0, 0};
+    v2i a_pref[4];
+    v2i b_pref = z2;
+    if (PREFETCH) {
+        b_pref = bfrag_d(down, n0 + lr, lk, row_bytes);
+        fetch_a4(X, K, tb, lr, lk, 0, nm, T, z2, a_pref);
+    }
     for (int k0 = 0; k0 < K; k0 += 16) {
-        const int n = n0 + lr;
-        const uint8_t* base = down + (size_t) n * row_bytes;
-        const int kk = k0 + lk, blk = kk >> 5, half = (kk >> 4) & 1;
-        const uint8_t* q = base + (size_t) blk * 17;
-        dequant8(Bs + lr * 16 + lk, q + 1 + (kk & 15), q[0], half);
+        if (PREFETCH) {
+            *reinterpret_cast<v2i*>(Bs + lr * 16 + lk) = b_pref;
 #pragma unroll
-        for (int m = 0; m < 4; ++m) {
-            const int gr = tb + 64 * m + lr;
-            const v2i av = (m < nm && gr < T) ? ld8(X + (size_t) gr * K + k0 + lk) : z2;
-            *reinterpret_cast<v2i*>(As[m] + lr * 16 + lk) = av;
+            for (int m = 0; m < 4; ++m) *reinterpret_cast<v2i*>(As[m] + lr * 16 + lk) = a_pref[m];
+        } else {
+            const int n = n0 + lr;
+            const uint8_t* base = down + (size_t) n * row_bytes;
+            const int kk = k0 + lk, blk = kk >> 5, half = (kk >> 4) & 1;
+            const uint8_t* q = base + (size_t) blk * 17;
+            dequant8(Bs + lr * 16 + lk, q + 1 + (kk & 15), q[0], half);
+#pragma unroll
+            for (int m = 0; m < 4; ++m) {
+                const int gr = tb + 64 * m + lr;
+                const v2i av = (m < nm && gr < T) ? ld8(X + (size_t) gr * K + k0 + lk) : z2;
+                *reinterpret_cast<v2i*>(As[m] + lr * 16 + lk) = av;
+            }
         }
         __syncthreads();
+        if (PREFETCH && k0 + 16 < K) {
+            b_pref = bfrag_d(down, n0 + lr, k0 + 16 + lk, row_bytes);
+            fetch_a4(X, K, tb, lr, lk, k0 + 16, nm, T, z2, a_pref);
+        }
         const v2i b0 = *reinterpret_cast<const v2i*>(Bs + brow * 16 + k8);
         const v2i b1 = *reinterpret_cast<const v2i*>(Bs + (brow + 16) * 16 + k8);
 #pragma unroll
@@ -619,11 +665,8 @@ __global__ void mxfp4_grouped_gu(const uint8_t* __restrict__ X, const float* __r
         for (int j = 0; j < 4; ++j) c[m][j] = (v8f) {0, 0, 0, 0, 0, 0, 0, 0};
     for (int k0 = 0; k0 < K; k0 += 16) {
         const int n = n0 + lr;
-        const int src = n >> 1;
-        const uint8_t* base = ((n & 1) ? up : gate) + (size_t) src * row_bytes;
-        const int kk = k0 + lk, blk = kk >> 5, half = (kk >> 4) & 1;
-        const uint8_t* q = base + (size_t) blk * 17;
-        dequant8(Bs + lr * 16 + lk, q + 1 + (kk & 15), q[0], half);
+        const int kk = k0 + lk;
+        *reinterpret_cast<v2i*>(Bs + lr * 16 + lk) = bfrag_gu(gate, up, n, kk, row_bytes);
 #pragma unroll
         for (int m = 0; m < 4; ++m) {
             const int gr = (int) (t_start + tb + 64 * m + lr);
@@ -701,10 +744,8 @@ __global__ void mxfp4_grouped_d(const uint8_t* __restrict__ X, const float* __re
         for (int j = 0; j < 4; ++j) c[m][j] = (v8f) {0, 0, 0, 0, 0, 0, 0, 0};
     for (int k0 = 0; k0 < K; k0 += 16) {
         const int n = n0 + lr;
-        const uint8_t* base = down + (size_t) n * row_bytes;
-        const int kk = k0 + lk, blk = kk >> 5, half = (kk >> 4) & 1;
-        const uint8_t* q = base + (size_t) blk * 17;
-        dequant8(Bs + lr * 16 + lk, q + 1 + (kk & 15), q[0], half);
+        const int kk = k0 + lk;
+        *reinterpret_cast<v2i*>(Bs + lr * 16 + lk) = bfrag_d(down, n, kk, row_bytes);
 #pragma unroll
         for (int m = 0; m < 4; ++m) {
             const int gr = (int) (t_start + tb + 64 * m + lr);
@@ -1083,6 +1124,15 @@ bool gfx12_device() {
 
 namespace strata::prefill {
 
+// STRATA_MXFP4_PREFETCH=0 disables the lds4 register-prefetch pipeline (default: on).
+static bool mxfp4_prefetch_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_MXFP4_PREFETCH");
+        return v == nullptr || std::atoi(v) != 0;
+    }();
+    return on;
+}
+
 bool mxfp4_gemm_gu(const uint8_t* X, const uint8_t* gate, const uint8_t* up, float* Y, int64_t T, int64_t N,
                    int64_t K, int64_t ldy, const float* row_scale, void* stream) {
 #if STRATA_WMMA
@@ -1092,8 +1142,12 @@ bool mxfp4_gemm_gu(const uint8_t* X, const uint8_t* gate, const uint8_t* up, flo
     const bool lds = T >= 128 && (N % 64) == 0 && (K < 2048 || T >= 256);
     if (lds) {
         const dim3 grid((unsigned) (N / 64), (unsigned) ((T + 255) / 256));
-        mxfp4_gemm_lds4_gu<<<grid, 128, 0, (cudaStream_t) stream>>>(X, gate, up, Y, (int) T, (int) N, (int) K,
-                                                                    (int) ldy, row_bytes, row_scale);
+        if (mxfp4_prefetch_on())
+            mxfp4_gemm_lds4_gu<true><<<grid, 128, 0, (cudaStream_t) stream>>>(X, gate, up, Y, (int) T, (int) N, (int) K,
+                                                                        (int) ldy, row_bytes, row_scale);
+        else
+            mxfp4_gemm_lds4_gu<false><<<grid, 128, 0, (cudaStream_t) stream>>>(X, gate, up, Y, (int) T, (int) N, (int) K,
+                                                                         (int) ldy, row_bytes, row_scale);
     } else {
         const dim3 grid((unsigned) (N / 32), (unsigned) ((T + 31) / 32));
         mxfp4_gemm_2x2_gu<<<grid, 32, 0, (cudaStream_t) stream>>>(X, gate, up, Y, (int) T, (int) N, (int) K,
@@ -1116,8 +1170,12 @@ bool mxfp4_gemm_d(const uint8_t* X, const uint8_t* down, float* Y, int64_t T, in
     const bool lds = T >= 128 && (N % 64) == 0 && (K < 2048 || T >= 256);
     if (lds) {
         const dim3 grid((unsigned) (N / 64), (unsigned) ((T + 255) / 256));
-        mxfp4_gemm_lds4_d<<<grid, 128, 0, (cudaStream_t) stream>>>(X, down, Y, (int) T, (int) N, (int) K,
-                                                                   (int) ldy, row_bytes, row_scale);
+        if (mxfp4_prefetch_on())
+            mxfp4_gemm_lds4_d<true><<<grid, 128, 0, (cudaStream_t) stream>>>(X, down, Y, (int) T, (int) N, (int) K,
+                                                                        (int) ldy, row_bytes, row_scale);
+        else
+            mxfp4_gemm_lds4_d<false><<<grid, 128, 0, (cudaStream_t) stream>>>(X, down, Y, (int) T, (int) N, (int) K,
+                                                                         (int) ldy, row_bytes, row_scale);
     } else {
         const dim3 grid((unsigned) (N / 32), (unsigned) ((T + 31) / 32));
         mxfp4_gemm_2x2_d<<<grid, 32, 0, (cudaStream_t) stream>>>(X, down, Y, (int) T, (int) N, (int) K,
