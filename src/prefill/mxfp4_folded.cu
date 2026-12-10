@@ -14,9 +14,17 @@
 
 #include <cuda_runtime.h>
 
+#include <cstdio>
 #include <cstring>
 
-#if defined(__HIPCC__) && (defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1250__))
+// HIP-wide, exactly like mxfp4_gemm.cu's STRATA_WMMA. The __gfx* arch macros are
+// undefined in the host pass, so gating on them here (f22c2d78c) compiled the host
+// wrappers as `return false` stubs: every folded launch was rejected before any
+// kernel ran, surfacing as "the MXFP4 folded gate/up GEMM did not launch". The
+// arch list belongs only around the device WMMA intrinsic (folded_wmma below,
+// mirroring mxfp4_gemm.cu's wmma helper plus __gfx1250__); the runtime gfx12_ok()
+// gate below decides whether a launch is attempted at all.
+#if defined(__HIPCC__)
 #define STRATA_FOLDED_WMMA 1
 #else
 #define STRATA_FOLDED_WMMA 0
@@ -30,6 +38,19 @@ typedef float floatx8 __attribute__((ext_vector_type(8)));
 typedef int int2_t __attribute__((ext_vector_type(2)));
 typedef unsigned int uint4_t __attribute__((ext_vector_type(4)));
 typedef unsigned int uint2_t __attribute__((ext_vector_type(2)));
+
+// Mirror of mxfp4_gemm.cu's wmma helper (plus __gfx1250__): the gfx12 FP8 WMMA
+// intrinsic exists only on those targets; elsewhere the kernel compiles but the
+// intrinsic is a no-op (the runtime gfx12_ok() gate keeps such an image from
+// ever being launched).
+__device__ __forceinline__ floatx8 folded_wmma(int2_t a, int2_t b, floatx8 c) {
+#if defined(__gfx1200__) || defined(__gfx1201__) || defined(__gfx1250__)
+    return __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(a, b, c);
+#else
+    (void) a; (void) b;
+    return c;
+#endif
+}
 
 // E2M1 magnitude table, as radiance builds it: entry d holds the eight non-negative E4M3 bytes for
 // the MXFP4 magnitudes scaled by 2^-d.  Bit 7 is separable, so v_perm_b32 resolves four nibbles per
@@ -146,7 +167,7 @@ __global__ __launch_bounds__(FNTHREADS) void folded_kernel(
       for (int i = 0; i < FTM; ++i)
 #pragma unroll
         for (int j = 0; j < TN; ++j)
-          acc[i][j] = __builtin_amdgcn_wmma_f32_16x16x16_fp8_fp8_w32_gfx12(af[i], wf[j], acc[i][j]);
+          acc[i][j] = folded_wmma(af[i], wf[j], acc[i][j]);
     }
     __syncthreads();
   }
@@ -217,6 +238,18 @@ bool gfx12_ok() {
 }  // namespace
 #endif
 
+// Launch-result check that keeps the evidence: the wrappers used to collapse
+// cudaGetLastError() into a bare bool, so a failed launch reported only the
+// generic "did not launch" string at the dispatch site. Cold path: failures
+// are logged with the hipError_t that cudaGetLastError reported (and cleared).
+bool folded_launch_ok(const char* what) {
+    const cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess)
+        std::fprintf(stderr, "strata prefill: %s launch failed: %d %s\n", what, (int) e,
+                     cudaGetErrorString(e));
+    return e == cudaSuccess;
+}
+
 bool mxfp4_folded_wref(const uint8_t* gate, const uint8_t* up, const uint8_t* down, uint8_t* wref,
                        int64_t N, int64_t K, bool gu, void* stream) {
 #if STRATA_FOLDED_WMMA
@@ -225,7 +258,7 @@ bool mxfp4_folded_wref(const uint8_t* gate, const uint8_t* up, const uint8_t* do
     const unsigned blocks = (unsigned) ((N + 63) / 64);
     if (gu) rowmax_kernel<true><<<blocks, 64, 0, (cudaStream_t) stream>>>(gate, up, wref, (int) N, nb, rb);
     else    rowmax_kernel<false><<<blocks, 64, 0, (cudaStream_t) stream>>>(down, down, wref, (int) N, nb, rb);
-    return cudaGetLastError() == cudaSuccess;
+    return folded_launch_ok("mxfp4_folded_wref");
 #else
     (void) gate; (void) up; (void) down; (void) wref; (void) N; (void) K; (void) gu; (void) stream;
     return false;
@@ -240,7 +273,7 @@ bool mxfp4_folded_gu(const uint8_t* X, const uint8_t* gate, const uint8_t* up, c
     const dim3 grid((unsigned) (N / 64), (unsigned) ((T + FBMF - 1) / FBMF));
     folded_kernel<2, true><<<grid, FNTHREADS, 0, (cudaStream_t) stream>>>(
         X, gate, up, wref, row_scale, Y, (int) T, (int) N, (int) K, (int) ((K / 32) * 17));
-    return cudaGetLastError() == cudaSuccess;
+    return folded_launch_ok("mxfp4_folded_gu");
 #else
     (void) X; (void) gate; (void) up; (void) wref; (void) Y; (void) T; (void) N; (void) K; (void) ldy;
     (void) row_scale; (void) stream;
@@ -256,7 +289,7 @@ bool mxfp4_folded_d(const uint8_t* X, const uint8_t* down, const uint8_t* wref, 
     const dim3 grid((unsigned) (N / 64), (unsigned) ((T + FBMF - 1) / FBMF));
     folded_kernel<2, false><<<grid, FNTHREADS, 0, (cudaStream_t) stream>>>(
         X, down, down, wref, row_scale, Y, (int) T, (int) N, (int) K, (int) ((K / 32) * 17));
-    return cudaGetLastError() == cudaSuccess;
+    return folded_launch_ok("mxfp4_folded_d");
 #else
     (void) X; (void) down; (void) wref; (void) Y; (void) T; (void) N; (void) K; (void) ldy; (void) row_scale;
     (void) stream;
