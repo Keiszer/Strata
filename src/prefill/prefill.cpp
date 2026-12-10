@@ -6046,9 +6046,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     strata::kernels::quantize_fp8_rows(m.Xs + o0 * N, ne, N, m.x8 + o0 * N, m.x8s + o0, m.cs);
                                     if (mxfp4_folded_on()) {
                                         const auto& f = lay.fmt[(size_t) l];
-                                        if (!strata::prefill::mxfp4_folded_wref(blob_dev, blob_dev + f.up_off, nullptr, m.wref,
-                                                                                1280, N, true, m.cs) ||
-                                            !strata::prefill::mxfp4_folded_gu(m.x8 + o0 * N, blob_dev, blob_dev + f.up_off, m.wref,
+                                        if (!strata::prefill::mxfp4_folded_gu(m.x8 + o0 * N, blob_dev, blob_dev + f.up_off, m.wref,
                                                                               m.GU + o0 * 1280, ne, 1280, N, 1280, m.x8s + o0, m.cs)) {
                                             if (folded_stream_clean(m.cs) &&
                                                 strata::prefill::mxfp4_gemm_gu(m.x8 + o0 * N, blob_dev, blob_dev + f.up_off, m.GU + o0 * 1280, ne, 1280,
@@ -6080,9 +6078,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                     pt.mark(kPfGemmD, cs);
                                     if (mxfp4_folded_on()) {
                                         const auto& f = lay.fmt[(size_t) l];
-                                        if (!strata::prefill::mxfp4_folded_wref(nullptr, nullptr, blob_dev + f.down_off, m.wref,
-                                                                                N, 640, false, m.cs) ||
-                                            !strata::prefill::mxfp4_folded_d(m.h8 + o0 * 640, blob_dev + f.down_off, m.wref,
+                                        if (!strata::prefill::mxfp4_folded_d(m.h8 + o0 * 640, blob_dev + f.down_off, m.wref,
                                                                              m.Dm + o0 * N, ne, N, 640, N, m.h8s + o0, m.cs)) {
                                             if (folded_stream_clean(m.cs) &&
                                                 strata::prefill::mxfp4_gemm_d(m.h8 + o0 * 640, blob_dev + f.down_off, m.Dm + o0 * N, ne, N, 640,
@@ -7412,9 +7408,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         strata::kernels::quantize_fp8_rows(m.Xs + o * N, nr, N, m.x8 + o * N, m.x8s + o, cs);
                         if (mxfp4_folded_on()) {
                             const auto& f = lay.fmt[(size_t) l];
-                            if (!strata::prefill::mxfp4_folded_wref(blob_dev, blob_dev + f.up_off, nullptr, m.wref,
-                                                                    1280, N, true, cs) ||
-                                !strata::prefill::mxfp4_folded_gu(m.x8 + o * N, blob_dev, blob_dev + f.up_off, m.wref,
+                            if (!strata::prefill::mxfp4_folded_gu(m.x8 + o * N, blob_dev, blob_dev + f.up_off, m.wref,
                                                                   m.GU + o * 1280, nr, 1280, N, 1280, m.x8s + o, cs)) {
                                 if (folded_stream_clean(cs) &&
                                     strata::prefill::mxfp4_gemm_gu(m.x8 + o * N, blob_dev, blob_dev + f.up_off, m.GU + o * 1280, nr, 1280,
@@ -7441,9 +7435,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                         pt.mark(kPfGemmD, cs);
                         if (mxfp4_folded_on()) {
                             const auto& f = lay.fmt[(size_t) l];
-                            if (!strata::prefill::mxfp4_folded_wref(nullptr, nullptr, blob_dev + f.down_off, m.wref,
-                                                                    N, 640, false, cs) ||
-                                !strata::prefill::mxfp4_folded_d(m.h8 + o * 640, blob_dev + f.down_off, m.wref,
+                            if (!strata::prefill::mxfp4_folded_d(m.h8 + o * 640, blob_dev + f.down_off, m.wref,
                                                                  m.Dm + o * N, nr, N, 640, N, m.h8s + o, cs)) {
                                 if (folded_stream_clean(cs) &&
                                     strata::prefill::mxfp4_gemm_d(m.h8 + o * 640, blob_dev + f.down_off, m.Dm + o * N, nr, N, 640,
