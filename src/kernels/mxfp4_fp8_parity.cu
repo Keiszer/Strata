@@ -459,6 +459,105 @@ void test_mxfp4_gemm() {
 }
 
 
+// ---- Folded exactness (commit 2): folded vs in-kernel LUT path, bit audit ----
+// The original test_mxfp4_gemm folded section used scales 126..128 only (spread
+// <= 2 in the one regime where the old common-exponent scheme is exact) and only
+// printed the delta. This test sweeps every E8M0 scale byte, includes rows whose
+// block scales jump by >= 32 (the old scheme zeroed/rounded those blocks), and
+// gates on output equality: bit-identical, except that sign-of-zero bit
+// differences (folded stages -0 for nibble 8 where the LUT stages +0, an approved
+// float-equality exception) count as equal-value diffs, not failures.
+void test_mxfp4_folded_exact() {
+    const int n_ff = 64, n_embd = 256;
+    const int Kgu = n_embd, Ngu = 2 * n_ff;
+    const int Kd = n_ff, Nd = n_embd;
+    const int gu_rb = (Kgu / 32) * 17, d_rb = (Kd / 32) * 17;
+    std::vector<uint8_t> gate((size_t) n_ff * gu_rb), up((size_t) n_ff * gu_rb), down((size_t) n_embd * d_rb);
+    std::mt19937 rng(0x5eed1);
+    auto fill = [&](std::vector<uint8_t>& w, int rows, int rb) {
+        const uint8_t extremes[] = {0, 1, 115, 116, 122, 133, 134, 137, 255, 128, 127, 126};
+        for (int r = 0; r < rows; ++r)
+            for (int b = 0; b < rb / 17; ++b) {
+                uint8_t* blk = w.data() + (size_t) r * rb + (size_t) b * 17;
+                blk[0] = (r < 2) ? extremes[(size_t) b % 12] : (uint8_t) ((r * 31 + b * 17) % 256);
+                for (int j = 0; j < 16; ++j) blk[1 + j] = (uint8_t) (rng() & 0xFF);
+                if (r == 3) std::memset(blk + 1, 0x88, 16);   // every nibble is -0
+                if (r == 4) std::memset(blk + 1, 0x00, 16);   // every nibble is +0
+            }
+    };
+    fill(gate, n_ff, gu_rb); fill(up, n_ff, gu_rb); fill(down, n_embd, d_rb);
+
+    auto audit = [](const std::vector<float>& got, const std::vector<float>& want, const char* what, int T) {
+        int bitdiff_eq = 0, bad = 0;
+        for (size_t i = 0; i < got.size(); ++i) {
+            if (std::memcmp(&got[i], &want[i], 4) == 0) continue;
+            if (got[i] == want[i]) ++bitdiff_eq;   // +/-0 only: approved exception
+            else {
+                if (bad < 5) {
+                    uint32_t gb, wb;
+                    std::memcpy(&gb, &got[i], 4); std::memcpy(&wb, &want[i], 4);
+                    std::printf("%s T=%d [%zu] got %.9g (%08x) want %.9g (%08x)\n", what, T, i,
+                                (double) got[i], gb, (double) want[i], wb);
+                }
+                ++bad;
+            }
+        }
+        std::printf("%s T=%d: bitdiff-but-float-equal %d, truly differ %d / %zu\n", what, T, bitdiff_eq, bad, got.size());
+        CHECK(bad == 0, "%s T=%d: %d outputs differ from the in-kernel path", what, T, bad);
+    };
+
+    for (int T : {33, 128}) {
+        std::vector<uint8_t> X((size_t) T * Kgu), Xd((size_t) T * Kd);
+        std::vector<float> rs(T);
+        for (int tt = 0; tt < T; ++tt) rs[tt] = 0.25f + 0.01f * tt;
+        for (auto& v : X) v = ref_e4m3(((int) (rng() % 2001) - 1000) / 125.0f);
+        for (auto& v : Xd) v = ref_e4m3(((int) (rng() % 2001) - 1000) / 125.0f);
+        std::fill(X.begin(), X.begin() + Kgu, (uint8_t) 0);    // all-zero activation row
+        std::fill(Xd.begin(), Xd.begin() + Kd, (uint8_t) 0);
+
+        uint8_t* dX = (uint8_t*) dev_alloc(X.size(), "fx X");
+        uint8_t* dXd = (uint8_t*) dev_alloc(Xd.size(), "fx Xd");
+        uint8_t* dG = (uint8_t*) dev_alloc(gate.size(), "fx gate");
+        uint8_t* dU = (uint8_t*) dev_alloc(up.size(), "fx up");
+        uint8_t* dD = (uint8_t*) dev_alloc(down.size(), "fx down");
+        uint8_t* dWr = (uint8_t*) dev_alloc((size_t) Nd, "fx wref");
+        float* dR = (float*) dev_alloc(T * sizeof(float), "fx rs");
+        float* dY = (float*) dev_alloc((size_t) T * Nd * 4, "fx Y");
+        float* dY2 = (float*) dev_alloc((size_t) T * Nd * 4, "fx Y2");
+        CHECK(hipMemcpy(dX, X.data(), X.size(), hipMemcpyHostToDevice) == hipSuccess, "fx X up");
+        CHECK(hipMemcpy(dXd, Xd.data(), Xd.size(), hipMemcpyHostToDevice) == hipSuccess, "fx Xd up");
+        CHECK(hipMemcpy(dG, gate.data(), gate.size(), hipMemcpyHostToDevice) == hipSuccess, "fx gate up");
+        CHECK(hipMemcpy(dU, up.data(), up.size(), hipMemcpyHostToDevice) == hipSuccess, "fx up up");
+        CHECK(hipMemcpy(dD, down.data(), down.size(), hipMemcpyHostToDevice) == hipSuccess, "fx down up");
+        CHECK(hipMemcpy(dR, rs.data(), T * sizeof(float), hipMemcpyHostToDevice) == hipSuccess, "fx rs up");
+
+        {   // gate/up: in-kernel LUT path vs folded
+            std::vector<float> Yink((size_t) T * Ngu), Yfold((size_t) T * Ngu);
+            CHECK(strata::prefill::mxfp4_gemm_gu(dX, dG, dU, dY, T, Ngu, Kgu, Ngu, dR, nullptr), "fx inkernel gu T=%d", T);
+            CHECK(hipDeviceSynchronize() == hipSuccess, "fx inkernel gu sync");
+            CHECK(hipMemcpy(Yink.data(), dY, Yink.size() * 4, hipMemcpyDeviceToHost) == hipSuccess, "fx gu down");
+            CHECK(strata::prefill::mxfp4_folded_wref(dG, dU, nullptr, dWr, Ngu, Kgu, true, nullptr), "fx wref gu");
+            CHECK(strata::prefill::mxfp4_folded_gu(dX, dG, dU, dWr, dY2, T, Ngu, Kgu, Ngu, dR, nullptr), "fx folded gu T=%d", T);
+            CHECK(hipDeviceSynchronize() == hipSuccess, "fx folded gu sync");
+            CHECK(hipMemcpy(Yfold.data(), dY2, Yfold.size() * 4, hipMemcpyDeviceToHost) == hipSuccess, "fx gu down2");
+            audit(Yfold, Yink, "folded-exact gu", T);
+        }
+        {   // down: in-kernel LUT path vs folded
+            std::vector<float> Yink((size_t) T * Nd), Yfold((size_t) T * Nd);
+            CHECK(strata::prefill::mxfp4_gemm_d(dXd, dD, dY, T, Nd, Kd, Nd, dR, nullptr), "fx inkernel d T=%d", T);
+            CHECK(hipDeviceSynchronize() == hipSuccess, "fx inkernel d sync");
+            CHECK(hipMemcpy(Yink.data(), dY, Yink.size() * 4, hipMemcpyDeviceToHost) == hipSuccess, "fx d down");
+            CHECK(strata::prefill::mxfp4_folded_wref(nullptr, nullptr, dD, dWr, Nd, Kd, false, nullptr), "fx wref d");
+            CHECK(strata::prefill::mxfp4_folded_d(dXd, dD, dWr, dY2, T, Nd, Kd, Nd, dR, nullptr), "fx folded d T=%d", T);
+            CHECK(hipDeviceSynchronize() == hipSuccess, "fx folded d sync");
+            CHECK(hipMemcpy(Yfold.data(), dY2, Yfold.size() * 4, hipMemcpyDeviceToHost) == hipSuccess, "fx d down2");
+            audit(Yfold, Yink, "folded-exact d", T);
+        }
+        hipFree(dX); hipFree(dXd); hipFree(dG); hipFree(dU); hipFree(dD); hipFree(dWr); hipFree(dR); hipFree(dY); hipFree(dY2);
+    }
+}
+
+
 // ---- Grouped in-kernel MXFP4 (zero global staging) vs pre-dequant grouped ----
 // Real prefill shapes (n_embd = 2560): GU X[T,2560] -> Y[T,1280] (gate/up blobs
 // interleaved as 2*r + parity), D H[T,640] -> Dm[T,2560]. A batch holds E experts,
@@ -852,6 +951,7 @@ int main() {
     test_dequant();
     test_quant();
     test_mxfp4_gemm();
+    test_mxfp4_folded_exact();
     test_mxfp4_grouped_parity(275, 8);
     test_mxfp4_grouped_parity(33, 3);
     bench_mxfp4_grouped(275, 8);

@@ -4,17 +4,20 @@
 // LUT + one sched_barrier per k step + wave-uniform SADDR bases + clamp-not-predicate), reading
 // the GGUF 17-byte MXFP4 blocks directly.
 //
-// Numerics: the block scale is folded with the radiance "common exponent" trick -- the nibble is
-// converted against kMag[Wref - scale] and the row's reference exponent 2^(Wref-127) is applied
-// once in the epilogue.  Wref is the row's max block exponent, so nothing underflows; the price is
-// that the magnitude is re-quantized into E4M3 relative to Wref instead of being looked up in the
-// 4096-entry (scale, nibble) table, i.e. a sub-percent difference from the pre-dequant FP8 path.
+// Numerics: exact. The staging thread converts one 17-byte block, so its E8M0 scale byte
+// indexes kExactMag directly and the staged E4M3 bytes are bit-identical to the in-kernel
+// LUT path (mxfp4_gemm.cu dequant8) -- one approved exception: nibble 8 (-0) stages as
+// 0x80 where the LUT holds 0x00, inert in an FP8 WMMA dot (float-equality audited in
+// mxfp4_fp8_parity). The earlier common-exponent scheme (kMag[Wref-scale] plus a
+// 2^(Wref-127) epilogue factor) is gone: it flushed/rounded every block whose scale sat
+// >= 9 below its row max and could not reproduce the LUT's absolute saturation/flush.
 // mxfp4_folded.* is gated behind STRATA_MXFP4_FOLDED and A/B'd against it, never a silent swap.
 #include "strata/prefill/mxfp4_gemm.hpp"
 
 #include <cuda_runtime.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // HIP-wide, exactly like mxfp4_gemm.cu's STRATA_WMMA. The __gfx* arch macros are
@@ -52,16 +55,143 @@ __device__ __forceinline__ floatx8 folded_wmma(int2_t a, int2_t b, floatx8 c) {
 #endif
 }
 
-// E2M1 magnitude table, as radiance builds it: entry d holds the eight non-negative E4M3 bytes for
-// the MXFP4 magnitudes scaled by 2^-d.  Bit 7 is separable, so v_perm_b32 resolves four nibbles per
-// instruction and the sign is re-attached with a shift.
-__constant__ unsigned int kFoldMag[16][2] = {
-  {0x3c383000u, 0x4c484440u}, {0x34302800u, 0x44403c38u}, {0x2c282000u, 0x3c383430u},
-  {0x24201800u, 0x34302c28u}, {0x1c181000u, 0x2c282420u}, {0x14100800u, 0x24201c18u},
-  {0x0c080400u, 0x1c181410u}, {0x06040200u, 0x14100c08u}, {0x03020100u, 0x0c080604u},
-  {0x01010000u, 0x06040302u}, {0x01000000u, 0x03020101u}, {0x00000000u, 0x01010100u},
-  {0x00000000u, 0x01000000u}, {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
-  {0x00000000u, 0x00000000u},
+// Exact MXFP4 -> E4M3 magnitude pages, repacked from k_mxfp4_fp8_lut (mxfp4_gemm.cu):
+// entry s holds the eight non-negative E4M3 bytes for nibbles 0..7 at E8M0 scale s,
+// word 0 = nibbles 0..3 little-endian, word 1 = nibbles 4..7. Bit 7 is separable for
+// magnitudes >= 1, so v_perm_b32 resolves four nibbles per instruction and the sign is
+// re-attached with a shift, byte-identical to the in-kernel LUT path. One exception:
+// nibble 8 (negative zero) is 0x00 in the LUT at every scale, while the shift below
+// produces 0x80; the WMMA treats both as zero (float-equality audited in
+// mxfp4_fp8_parity), so GEMM outputs are bit-identical.
+__constant__ unsigned int kExactMag[256][2] = {
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+  {0x00000000u, 0x00000000u}, {0x00000000u, 0x01000000u},
+  {0x00000000u, 0x02010100u}, {0x01000000u, 0x03020201u},
+  {0x02010000u, 0x06040302u}, {0x03020100u, 0x0c080604u},
+  {0x06040200u, 0x14100c08u}, {0x0c080400u, 0x1c181410u},
+  {0x14100800u, 0x24201c18u}, {0x1c181000u, 0x2c282420u},
+  {0x24201800u, 0x34302c28u}, {0x2c282000u, 0x3c383430u},
+  {0x34302800u, 0x44403c38u}, {0x3c383000u, 0x4c484440u},
+  {0x44403800u, 0x54504c48u}, {0x4c484000u, 0x5c585450u},
+  {0x54504800u, 0x64605c58u}, {0x5c585000u, 0x6c686460u},
+  {0x64605800u, 0x74706c68u}, {0x6c686000u, 0x7c787470u},
+  {0x74706800u, 0x7e7e7c78u}, {0x7c787000u, 0x7e7e7e7eu},
+  {0x7e7e7800u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
+  {0x7e7e7e00u, 0x7e7e7e7eu}, {0x7e7e7e00u, 0x7e7e7e7eu},
 };
 
 constexpr int FBK = 64;                    // k slab per loop iteration
@@ -81,7 +211,6 @@ __global__ __launch_bounds__(FNTHREADS) void folded_kernel(
     const unsigned char* __restrict__ A,      // [M, K] E4M3 row-major activations
     const unsigned char* __restrict__ w0,     // GU: gate blob, DOWN: the down blob
     const unsigned char* __restrict__ w1,     // GU: up blob, DOWN: unused
-    const unsigned char* __restrict__ Wref,   // [N] per-row max block exponent
     const float* __restrict__ As,             // [M] row scales
     float* __restrict__ C,                    // [M, N]
     int M, int N, int K, int row_bytes) {
@@ -128,9 +257,8 @@ __global__ __launch_bounds__(FNTHREADS) void folded_kernel(
       const int p = c & 15;                                 // payload byte p = elements p and p+16
       const int blk = blk0 + blk_local;
       const uint2_t pk = *(const uint2_t*) (rowp + (size_t) blk * 17 + 1 + p);
-      int dsh = (int) Wref[gn] - (int) rowp[(size_t) blk * 17];
-      dsh = dsh < 0 ? 0 : (dsh > 15 ? 15 : dsh);
-      const unsigned int t0 = kFoldMag[dsh][0], t1 = kFoldMag[dsh][1];
+      const unsigned sc = rowp[(size_t) blk * 17];   // the one block this thread converts
+      const unsigned int t0 = kExactMag[sc][0], t1 = kExactMag[sc][1];
       unsigned int lo[2], hi[2];
 #pragma unroll
       for (int h = 0; h < 2; ++h) {
@@ -172,13 +300,8 @@ __global__ __launch_bounds__(FNTHREADS) void folded_kernel(
     __syncthreads();
   }
 
-  // Epilogue: the row's reference exponent is a plain exponent add, the row scale a float multiply.
-  float rf[TN];
-#pragma unroll
-  for (int j = 0; j < TN; ++j) {
-    const int n = n0 + wn * TN * 16 + j * 16 + col;
-    rf[j] = (n < N) ? __int_as_float((int) Wref[n] << 23) : 0.f;
-  }
+  // Epilogue: the weight scale is already inside the staged E4M3 bytes; only the
+  // activation row scale remains, exactly as in the in-kernel epilogue.
   float* __restrict__ Cb = C + (size_t) (m0 + wm * FTM * 16) * N;
   const float* __restrict__ Asb = As + m0 + wm * FTM * 16;
   const bool full = (m0 + wm * FTM * 16 + (FTM - 1) * 16 + kb8 + 7 < M) &&
@@ -192,7 +315,7 @@ __global__ __launch_bounds__(FNTHREADS) void folded_kernel(
         for (int e = 0; e < 8; ++e) {
           const int r = i * 16 + kb8 + e;
           const int n = n0 + wn * TN * 16 + j * 16 + col;
-          Cb[r * N + n] = acc[i][j][e] * rf[j] * Asb[r];
+          Cb[r * N + n] = acc[i][j][e] * Asb[r];
         }
     return;
   }
@@ -204,24 +327,8 @@ __global__ __launch_bounds__(FNTHREADS) void folded_kernel(
       for (int e = 0; e < 8; ++e) {
         const int m = m0 + wm * FTM * 16 + i * 16 + kb8 + e;
         const int n = n0 + wn * TN * 16 + j * 16 + col;
-        if (m < M && n < N) C[(size_t) m * N + n] = acc[i][j][e] * rf[j] * As[m];
+        if (m < M && n < N) C[(size_t) m * N + n] = acc[i][j][e] * As[m];
       }
-}
-
-// Per-row max block exponent.  N rows x K/32 bytes: tiny (<= 40 KB per expert), stream-ordered.
-template <bool GU>
-__global__ void rowmax_kernel(const unsigned char* __restrict__ w0, const unsigned char* __restrict__ w1,
-                              unsigned char* __restrict__ Wref, int N, int nb, int row_bytes) {
-  const int n = blockIdx.x * blockDim.x + threadIdx.x;
-  if (n >= N) return;
-  const unsigned char* rowp = GU ? (((n & 1) ? w1 : w0) + (size_t) (n >> 1) * row_bytes)
-                                 : (w0 + (size_t) n * row_bytes);
-  int m = 0;
-  for (int b = 0; b < nb; ++b) {
-    const int s = rowp[(size_t) b * 17];
-    if (s > m) m = s;
-  }
-  Wref[n] = (unsigned char) m;
 }
 
 bool gfx12_ok() {
@@ -250,15 +357,24 @@ bool folded_launch_ok(const char* what) {
     return e == cudaSuccess;
 }
 
+// Retained for API compatibility (dispatch and the parity test still call it):
+// the exact kernel needs no per-row reference exponent, so there is no rowmax
+// pass to launch any more. The wref buffer argument is ignored.
+// Test hook (cf. STRATA_DBG_FORCE_SLOW_LAYER in prefill.cpp): force the folded
+// wrappers to fail before launching, to exercise the dispatch fallback path.
+bool folded_force_fail() {
+    static const bool f = [] {
+        const char* v = std::getenv("STRATA_DBG_FOLDED_FORCE_FAIL");
+        return v != nullptr && v[0] == '1';
+    }();
+    return f;
+}
+
 bool mxfp4_folded_wref(const uint8_t* gate, const uint8_t* up, const uint8_t* down, uint8_t* wref,
                        int64_t N, int64_t K, bool gu, void* stream) {
 #if STRATA_FOLDED_WMMA
-    if (N <= 0 || K <= 0 || (K % 32) != 0 || !gfx12_ok()) return false;
-    const int nb = (int) (K / 32), rb = nb * 17;
-    const unsigned blocks = (unsigned) ((N + 63) / 64);
-    if (gu) rowmax_kernel<true><<<blocks, 64, 0, (cudaStream_t) stream>>>(gate, up, wref, (int) N, nb, rb);
-    else    rowmax_kernel<false><<<blocks, 64, 0, (cudaStream_t) stream>>>(down, down, wref, (int) N, nb, rb);
-    return folded_launch_ok("mxfp4_folded_wref");
+    (void) gate; (void) up; (void) down; (void) wref; (void) gu; (void) stream;
+    return N > 0 && K > 0 && (K % 32) == 0 && gfx12_ok();
 #else
     (void) gate; (void) up; (void) down; (void) wref; (void) N; (void) K; (void) gu; (void) stream;
     return false;
@@ -268,11 +384,16 @@ bool mxfp4_folded_wref(const uint8_t* gate, const uint8_t* up, const uint8_t* do
 bool mxfp4_folded_gu(const uint8_t* X, const uint8_t* gate, const uint8_t* up, const uint8_t* wref, float* Y,
                      int64_t T, int64_t N, int64_t K, int64_t ldy, const float* row_scale, void* stream) {
 #if STRATA_FOLDED_WMMA
+    (void) wref;   // exact pages: no per-row reference exponent (API kept for compatibility)
+    if (folded_force_fail()) {
+        std::fprintf(stderr, "strata prefill: mxfp4_folded_gu forced failure (STRATA_DBG_FOLDED_FORCE_FAIL=1)\n");
+        return false;
+    }
     if (T <= 0) return true;
     if (N <= 0 || K <= 0 || (K % 32) != 0 || (N % 64) != 0 || ldy != N || !gfx12_ok()) return false;
     const dim3 grid((unsigned) (N / 64), (unsigned) ((T + FBMF - 1) / FBMF));
     folded_kernel<2, true><<<grid, FNTHREADS, 0, (cudaStream_t) stream>>>(
-        X, gate, up, wref, row_scale, Y, (int) T, (int) N, (int) K, (int) ((K / 32) * 17));
+        X, gate, up, row_scale, Y, (int) T, (int) N, (int) K, (int) ((K / 32) * 17));
     return folded_launch_ok("mxfp4_folded_gu");
 #else
     (void) X; (void) gate; (void) up; (void) wref; (void) Y; (void) T; (void) N; (void) K; (void) ldy;
@@ -284,11 +405,16 @@ bool mxfp4_folded_gu(const uint8_t* X, const uint8_t* gate, const uint8_t* up, c
 bool mxfp4_folded_d(const uint8_t* X, const uint8_t* down, const uint8_t* wref, float* Y, int64_t T, int64_t N,
                     int64_t K, int64_t ldy, const float* row_scale, void* stream) {
 #if STRATA_FOLDED_WMMA
+    (void) wref;   // exact pages: no per-row reference exponent (API kept for compatibility)
+    if (folded_force_fail()) {
+        std::fprintf(stderr, "strata prefill: mxfp4_folded_d forced failure (STRATA_DBG_FOLDED_FORCE_FAIL=1)\n");
+        return false;
+    }
     if (T <= 0) return true;
     if (N <= 0 || K <= 0 || (K % 32) != 0 || (N % 64) != 0 || ldy != N || !gfx12_ok()) return false;
     const dim3 grid((unsigned) (N / 64), (unsigned) ((T + FBMF - 1) / FBMF));
     folded_kernel<2, false><<<grid, FNTHREADS, 0, (cudaStream_t) stream>>>(
-        X, down, down, wref, row_scale, Y, (int) T, (int) N, (int) K, (int) ((K / 32) * 17));
+        X, down, down, row_scale, Y, (int) T, (int) N, (int) K, (int) ((K / 32) * 17));
     return folded_launch_ok("mxfp4_folded_d");
 #else
     (void) X; (void) down; (void) wref; (void) Y; (void) T; (void) N; (void) K; (void) ldy; (void) row_scale;
