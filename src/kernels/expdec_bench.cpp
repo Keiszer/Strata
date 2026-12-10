@@ -52,15 +52,15 @@ constexpr int kEmbd = 2560, kFf = 640, kTop = 10, kMaxT = 4;
 constexpr int kMaxEntries = kMaxT * kTop;
 
 struct Pair { int gu, d; };
-const Pair kModelPairs[] = { {16, 20}, {17, 20}, {18, 20}, {21, 20}, {22, 20}, {16, 42}, {17, 42}, {18, 42}, {21, 42}, {22, 42} };
+const Pair kModelPairs[] = { {16, 20}, {17, 20}, {18, 20}, {21, 20}, {22, 20}, {16, 42}, {17, 42}, {18, 42}, {21, 42}, {22, 42}, {39, 39}, {39, 42} };
 
 const char* type_name(int t) {
     switch (t) {
         case 16: return "IQ2_XXS"; case 17: return "IQ2_XS"; case 18: return "IQ3_XXS"; case 21: return "IQ3_S";
-        case 22: return "IQ2_S"; case 20: return "IQ4_NL"; case 42: return "Q2_0"; default: return "?";
+        case 22: return "IQ2_S"; case 20: return "IQ4_NL"; case 42: return "Q2_0"; case 39: return "MXFP4"; default: return "?";
     }
 }
-int qk_of(int t) { return t == 20 ? 32 : t == 42 ? 64 : 256; }
+int qk_of(int t) { return (t == 20 || t == 39) ? 32 : t == 42 ? 64 : 256; }
 
 struct Choice {
     std::string name;
@@ -138,17 +138,22 @@ void fill_blob(uint8_t* b, const K::NativeExpertLayout& L, std::mt19937& rng) {
         const uint32_t r = rng();
         std::memcpy(b + i, &r, 4);
     }
+    // MXFP4 blocks carry an E8M0 exponent byte, not an fp16 scale: a sane exponent range there
+    // (scale 2^(e-128)) instead of the fp16 write; every other format keeps the sane fp16 `d`.
+    auto sane_block = [&](uint8_t* dst, int t) {
+        if (t == 39) {
+            std::uniform_int_distribution<int> e8(120, 132);
+            dst[0] = (uint8_t) e8(rng);
+        } else {
+            const uint16_t h = sane_half(rng);
+            std::memcpy(dst, &h, 2);
+        }
+    };
     const size_t gu_block = K::iq_row_bytes(L.gu_type, qk_of(L.gu_type)), d_block = K::iq_row_bytes(L.d_type, qk_of(L.d_type));
     const size_t gu_blocks = (size_t) 2 * (size_t) L.n_ff * (size_t) (L.n_embd / qk_of(L.gu_type));
-    for (size_t k = 0; k < gu_blocks; ++k) {
-        const uint16_t h = sane_half(rng);
-        std::memcpy(b + k * gu_block, &h, 2);
-    }
+    for (size_t k = 0; k < gu_blocks; ++k) sane_block(b + k * gu_block, L.gu_type);
     const size_t d_blocks = (size_t) L.n_embd * (size_t) (L.n_ff / qk_of(L.d_type));
-    for (size_t k = 0; k < d_blocks; ++k) {
-        const uint16_t h = sane_half(rng);
-        std::memcpy(b + L.down_off + k * d_block, &h, 2);
-    }
+    for (size_t k = 0; k < d_blocks; ++k) sane_block(b + L.down_off + k * d_block, L.d_type);
 }
 
 struct Window {
