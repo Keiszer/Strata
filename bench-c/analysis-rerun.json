@@ -1,0 +1,230 @@
+{
+ "p0": {
+  "summary": {
+   "code": {
+    "tps": 62.8,
+    "reps": [
+     70.9,
+     62.8,
+     55.6
+    ],
+    "acc_pct": 69.3,
+    "acc": "808/1166",
+    "tokwin": 2.0,
+    "avgT": 2.5,
+    "mswin": 32.3,
+    "gpu": 16.3,
+    "host": 12.8,
+    "loads": [
+     3.85,
+     4.37,
+     4.92
+    ],
+    "pred_n": [
+     512,
+     512,
+     512
+    ],
+    "errs": []
+   },
+   "markdown": {
+    "tps": 60.3,
+    "reps": [
+     60.3,
+     54.1,
+     60.3
+    ],
+    "acc_pct": 65.4,
+    "acc": "728/1113",
+    "tokwin": 1.9,
+    "avgT": 2.3,
+    "mswin": 31.8,
+    "gpu": 15.4,
+    "host": 13.0,
+    "loads": [
+     5.51,
+     5.82,
+     6.0
+    ],
+    "pred_n": [
+     512,
+     512,
+     512
+    ],
+    "errs": []
+   },
+   "prose": {
+    "tps": 60.9,
+    "reps": [
+     60.9,
+     69.7,
+     57.5
+    ],
+    "acc_pct": 70.9,
+    "acc": "747/1053",
+    "tokwin": 1.9,
+    "avgT": 2.3,
+    "mswin": 31.6,
+    "gpu": 15.6,
+    "host": 12.6,
+    "loads": [
+     6.39,
+     6.48,
+     6.6
+    ],
+    "pred_n": [
+     512,
+     512,
+     512
+    ],
+    "errs": []
+   },
+   "ALL": {
+    "tps": 60.3,
+    "acc_pct": 68.5,
+    "acc": "2283/3332",
+    "tokwin": 1.9,
+    "avgT": 2.3,
+    "mswin": 31.8,
+    "gpu": 16.0,
+    "host": 12.9
+   }
+  },
+  "load_before": [
+   3.39,
+   4.64,
+   6.17
+  ],
+  "load_after": [
+   6.9,
+   5.44,
+   6.25
+  ],
+  "warms": [
+   46.6
+  ],
+  "audit": {
+   "draft rows out of range": 0,
+   "no VRAM for the": 0,
+   "WARNING": 3,
+   "is off": 3,
+   "--lookup-max-t": 0,
+   "windows capped": 0
+  },
+  "ok": true
+ },
+ "r1": {
+  "summary": {
+   "code": {
+    "tps": 57.8,
+    "reps": [
+     57.8,
+     55.2,
+     64.0
+    ],
+    "acc_pct": 62.6,
+    "acc": "787/1258",
+    "tokwin": 2.1,
+    "avgT": 2.8,
+    "mswin": 34.3,
+    "gpu": 17.0,
+    "host": 13.8,
+    "loads": [
+     3.58,
+     4.18,
+     4.69
+    ],
+    "pred_n": [
+     512,
+     512,
+     512
+    ],
+    "errs": []
+   },
+   "markdown": {
+    "tps": 59.5,
+    "reps": [
+     59.5,
+     56.8,
+     64.4
+    ],
+    "acc_pct": 65.4,
+    "acc": "920/1407",
+    "tokwin": 2.6,
+    "avgT": 3.3,
+    "mswin": 41.6,
+    "gpu": 18.1,
+    "host": 20.2,
+    "loads": [
+     6.55,
+     6.7,
+     6.98
+    ],
+    "pred_n": [
+     512,
+     512,
+     512
+    ],
+    "errs": []
+   },
+   "prose": {
+    "tps": 54.3,
+    "reps": [
+     52.0,
+     55.3,
+     54.3
+    ],
+    "acc_pct": 62.6,
+    "acc": "712/1137",
+    "tokwin": 1.8,
+    "avgT": 2.4,
+    "mswin": 34.3,
+    "gpu": 16.0,
+    "host": 14.7,
+    "loads": [
+     6.98,
+     6.98,
+     7.06
+    ],
+    "pred_n": [
+     512,
+     512,
+     512
+    ],
+    "errs": []
+   },
+   "ALL": {
+    "tps": 56.8,
+    "acc_pct": 63.6,
+    "acc": "2419/3802",
+    "tokwin": 2.1,
+    "avgT": 2.8,
+    "mswin": 36.0,
+    "gpu": 16.8,
+    "host": 16.0
+   }
+  },
+  "load_before": [
+   3.02,
+   4.38,
+   5.75
+  ],
+  "load_after": [
+   7.12,
+   5.49,
+   6.01
+  ],
+  "warms": [
+   62.7
+  ],
+  "audit": {
+   "draft rows out of range": 0,
+   "no VRAM for the": 0,
+   "WARNING": 1,
+   "is off": 1,
+   "--lookup-max-t": 0,
+   "windows capped": 0
+  },
+  "ok": true
+ }
+}
