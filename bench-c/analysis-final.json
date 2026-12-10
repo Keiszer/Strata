@@ -1,0 +1,902 @@
+{
+ "batch1_provisional": {
+  "p0": {
+   "summary": {
+    "code": {
+     "tps": 60.2,
+     "tps_reps": [
+      58.4,
+      61.8,
+      60.2
+     ],
+     "acc_pct": 66.4,
+     "acc": "744/1120",
+     "tokwin": 1.9,
+     "mswin": 32.2,
+     "gpu": 15.6,
+     "host": 13.2,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "markdown": {
+     "tps": 57.9,
+     "tps_reps": [
+      57.0,
+      57.9,
+      61.4
+     ],
+     "acc_pct": 68.8,
+     "acc": "814/1184",
+     "tokwin": 2.2,
+     "mswin": 35.9,
+     "gpu": 16.2,
+     "host": 16.3,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "prose": {
+     "tps": 53.8,
+     "tps_reps": [
+      55.0,
+      53.8,
+      50.5
+     ],
+     "acc_pct": 60.5,
+     "acc": "618/1022",
+     "tokwin": 1.7,
+     "mswin": 30.9,
+     "gpu": 15.7,
+     "host": 11.8,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "ALL": {
+     "tps": 57.9,
+     "acc_pct": 65.4,
+     "acc": "2176/3326",
+     "tokwin": 1.9,
+     "mswin": 33.2,
+     "gpu": 15.7,
+     "host": 13.2
+    }
+   },
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 2,
+    "is off": 2,
+    "--lookup-max-t": 0,
+    "windows capped": 0
+   }
+  },
+  "r1_spec8": {
+   "summary": {
+    "code": {
+     "tps": 52.1,
+     "tps_reps": [
+      60.5,
+      49.5,
+      52.1
+     ],
+     "acc_pct": 67.6,
+     "acc": "787/1164",
+     "tokwin": 2.0,
+     "mswin": 38.4,
+     "gpu": 16.8,
+     "host": 17.8,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "markdown": {
+     "tps": 45.6,
+     "tps_reps": [
+      34.6,
+      45.6,
+      55.9
+     ],
+     "acc_pct": 63.8,
+     "acc": "915/1434",
+     "tokwin": 2.6,
+     "mswin": 50.4,
+     "gpu": 24.4,
+     "host": 24.9,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "prose": {
+     "tps": 50.8,
+     "tps_reps": [
+      43.0,
+      50.8,
+      57.1
+     ],
+     "acc_pct": 49.3,
+     "acc": "482/977",
+     "tokwin": 1.7,
+     "mswin": 33.4,
+     "gpu": 16.1,
+     "host": 13.7,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "ALL": {
+     "tps": 50.8,
+     "acc_pct": 61.1,
+     "acc": "2184/3575",
+     "tokwin": 2.0,
+     "mswin": 38.4,
+     "gpu": 16.8,
+     "host": 17.8
+    }
+   },
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 4,
+    "is off": 4,
+    "--lookup-max-t": 0,
+    "windows capped": 0
+   }
+  },
+  "r2_lookup8": {
+   "summary": {
+    "code": {
+     "tps": 58.9,
+     "tps_reps": [
+      53.0,
+      58.9,
+      59.0
+     ],
+     "acc_pct": 66.4,
+     "acc": "697/1050",
+     "tokwin": 1.9,
+     "mswin": 32.5,
+     "gpu": 16.2,
+     "host": 12.8,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "markdown": {
+     "tps": 61.6,
+     "tps_reps": [
+      60.6,
+      61.6,
+      62.8
+     ],
+     "acc_pct": 71.1,
+     "acc": "882/1240",
+     "tokwin": 2.4,
+     "mswin": 37.7,
+     "gpu": 16.9,
+     "host": 18.1,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "prose": {
+     "tps": 39.8,
+     "tps_reps": [
+      null,
+      36.7,
+      42.9
+     ],
+     "acc_pct": 28.7,
+     "acc": "92/321",
+     "tokwin": 1.1,
+     "mswin": 28.3,
+     "gpu": 17.4,
+     "host": 6.5,
+     "load": [
+      null,
+      null,
+      null
+     ]
+    },
+    "ALL": {
+     "tps": 59.0,
+     "acc_pct": 64.0,
+     "acc": "1671/2611",
+     "tokwin": 1.9,
+     "mswin": 33.1,
+     "gpu": 16.6,
+     "host": 12.9
+    }
+   },
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 5,
+    "is off": 5,
+    "--lookup-max-t": 10,
+    "windows capped": 0
+   }
+  }
+ },
+ "clean": {
+  "p0": {
+   "summary": {
+    "code": {
+     "tps": 20.4,
+     "tps_reps": [
+      20.4,
+      26.0,
+      16.7
+     ],
+     "acc_pct": 5.8,
+     "acc": "22/380",
+     "tokwin": 1.0,
+     "mswin": 49.5,
+     "gpu": 27.5,
+     "host": 13.0,
+     "load": [
+      9.37,
+      14.65,
+      15.68
+     ]
+    },
+    "markdown": {
+     "tps": 39.4,
+     "tps_reps": [
+      30.0,
+      39.4,
+      59.3
+     ],
+     "acc_pct": 69.6,
+     "acc": "816/1172",
+     "tokwin": 2.3,
+     "mswin": 46.1,
+     "gpu": 18.9,
+     "host": 22.9,
+     "load": [
+      17.83,
+      17.8,
+      16.54
+     ]
+    },
+    "prose": {
+     "tps": 49.3,
+     "tps_reps": [
+      51.2,
+      49.3,
+      44.5
+     ],
+     "acc_pct": 54.0,
+     "acc": "483/894",
+     "tokwin": 1.8,
+     "mswin": 35.8,
+     "gpu": 15.9,
+     "host": 16.2,
+     "load": [
+      15.91,
+      15.89,
+      16.62
+     ]
+    },
+    "ALL": {
+     "tps": 39.4,
+     "acc_pct": 54.0,
+     "acc": "1321/2446",
+     "tokwin": 1.8,
+     "mswin": 39.3,
+     "gpu": 18.9,
+     "host": 17.1
+    }
+   },
+   "load_before": [
+    7.47,
+    9.95,
+    6.58
+   ],
+   "load_after": [
+    16.73,
+    14.23,
+    9.28
+   ],
+   "warms": [
+    29.9
+   ],
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 6,
+    "is off": 7,
+    "--lookup-max-t": 0,
+    "windows capped": 0
+   },
+   "acc_log_check": [
+    [
+     "code",
+     1,
+     0,
+     0,
+     6,
+     218
+    ],
+    [
+     "code",
+     2,
+     0,
+     74,
+     0,
+     74
+    ],
+    [
+     "code",
+     3,
+     0,
+     0,
+     16,
+     88
+    ],
+    [
+     "markdown",
+     1,
+     0,
+     0,
+     294,
+     410
+    ],
+    [
+     "markdown",
+     2,
+     0,
+     0,
+     230,
+     358
+    ],
+    [
+     "markdown",
+     3,
+     292,
+     404,
+     292,
+     404
+    ],
+    [
+     "prose",
+     1,
+     0,
+     0,
+     237,
+     356
+    ],
+    [
+     "prose",
+     2,
+     222,
+     384,
+     222,
+     384
+    ],
+    [
+     "prose",
+     3,
+     0,
+     0,
+     24,
+     154
+    ]
+   ]
+  },
+  "r1": {
+   "summary": {
+    "code": {
+     "tps": 49.9,
+     "tps_reps": [
+      62.9,
+      49.9,
+      44.4
+     ],
+     "acc_pct": 40.0,
+     "acc": "372/930",
+     "tokwin": 1.3,
+     "mswin": 26.5,
+     "gpu": 16.2,
+     "host": 6.9,
+     "load": [
+      8.74,
+      8.82,
+      8.54
+     ]
+    },
+    "markdown": {
+     "tps": 63.4,
+     "tps_reps": [
+      63.4,
+      61.5,
+      65.2
+     ],
+     "acc_pct": 64.6,
+     "acc": "890/1377",
+     "tokwin": 2.4,
+     "mswin": 37.7,
+     "gpu": 15.7,
+     "host": 18.0,
+     "load": [
+      8.05,
+      7.07,
+      6.09
+     ]
+    },
+    "prose": {
+     "tps": 124.8,
+     "tps_reps": [
+      124.8,
+      129.4,
+      118.7
+     ],
+     "acc_pct": 86.8,
+     "acc": "1261/1453",
+     "tokwin": 5.9,
+     "mswin": 45.5,
+     "gpu": 27.2,
+     "host": 14.0,
+     "load": [
+      5.75,
+      5.93,
+      5.62
+     ]
+    },
+    "ALL": {
+     "tps": 63.4,
+     "acc_pct": 67.1,
+     "acc": "2523/3760",
+     "tokwin": 2.4,
+     "mswin": 37.7,
+     "gpu": 16.2,
+     "host": 14.0
+    }
+   },
+   "load_before": [
+    9.15,
+    12.52,
+    9.0
+   ],
+   "load_after": [
+    5.33,
+    9.67,
+    8.49
+   ],
+   "warms": [
+    47.3
+   ],
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 6,
+    "is off": 6,
+    "--lookup-max-t": 0,
+    "windows capped": 0
+   },
+   "acc_log_check": [
+    [
+     "code",
+     1,
+     0,
+     0,
+     270,
+     403
+    ],
+    [
+     "code",
+     2,
+     98,
+     260,
+     98,
+     260
+    ],
+    [
+     "code",
+     3,
+     0,
+     0,
+     4,
+     267
+    ],
+    [
+     "markdown",
+     1,
+     0,
+     0,
+     295,
+     449
+    ],
+    [
+     "markdown",
+     2,
+     0,
+     0,
+     291,
+     486
+    ],
+    [
+     "markdown",
+     3,
+     0,
+     0,
+     304,
+     442
+    ],
+    [
+     "prose",
+     1,
+     425,
+     458,
+     425,
+     458
+    ],
+    [
+     "prose",
+     2,
+     425,
+     468,
+     425,
+     468
+    ],
+    [
+     "prose",
+     3,
+     411,
+     527,
+     411,
+     527
+    ]
+   ]
+  },
+  "r1w": {
+   "summary": {
+    "code": {
+     "tps": 59.4,
+     "tps_reps": [
+      56.6,
+      61.8,
+      59.4
+     ],
+     "acc_pct": 65.1,
+     "acc": "737/1132",
+     "tokwin": 1.9,
+     "mswin": 33.2,
+     "gpu": 15.8,
+     "host": 13.1,
+     "load": [
+      3.49,
+      4.34,
+      4.75
+     ]
+    },
+    "markdown": {
+     "tps": 58.0,
+     "tps_reps": [
+      50.6,
+      58.0,
+      62.6
+     ],
+     "acc_pct": 65.1,
+     "acc": "894/1373",
+     "tokwin": 2.3,
+     "mswin": 39.9,
+     "gpu": 17.8,
+     "host": 18.4,
+     "load": [
+      5.9,
+      7.25,
+      7.63
+     ]
+    },
+    "prose": {
+     "tps": 49.3,
+     "tps_reps": [
+      49.3,
+      60.7,
+      49.2
+     ],
+     "acc_pct": 57.3,
+     "acc": "525/917",
+     "tokwin": 1.7,
+     "mswin": 33.5,
+     "gpu": 17.0,
+     "host": 12.9,
+     "load": [
+      6.93,
+      7.09,
+      7.37
+     ]
+    },
+    "ALL": {
+     "tps": 58.0,
+     "acc_pct": 63.0,
+     "acc": "2156/3422",
+     "tokwin": 2.0,
+     "mswin": 33.5,
+     "gpu": 16.9,
+     "host": 13.3
+    }
+   },
+   "load_before": [
+    2.85,
+    7.66,
+    7.88
+   ],
+   "load_after": [
+    7.07,
+    7.68,
+    7.86
+   ],
+   "warms": [
+    58.1,
+    61.4,
+    50.8
+   ],
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 2,
+    "is off": 3,
+    "--lookup-max-t": 0,
+    "windows capped": 0
+   },
+   "acc_log_check": [
+    [
+     "code",
+     1,
+     242,
+     376,
+     242,
+     376
+    ],
+    [
+     "code",
+     2,
+     243,
+     365,
+     243,
+     365
+    ],
+    [
+     "code",
+     3,
+     252,
+     391,
+     252,
+     391
+    ],
+    [
+     "markdown",
+     1,
+     0,
+     0,
+     311,
+     467
+    ],
+    [
+     "markdown",
+     2,
+     291,
+     483,
+     291,
+     483
+    ],
+    [
+     "markdown",
+     3,
+     292,
+     423,
+     292,
+     423
+    ],
+    [
+     "prose",
+     1,
+     206,
+     372,
+     206,
+     372
+    ],
+    [
+     "prose",
+     2,
+     260,
+     388,
+     260,
+     388
+    ],
+    [
+     "prose",
+     3,
+     0,
+     0,
+     59,
+     157
+    ]
+   ]
+  },
+  "r2": {
+   "summary": {
+    "code": {
+     "tps": 55.2,
+     "tps_reps": [
+      62.2,
+      55.0,
+      55.2
+     ],
+     "acc_pct": 62.7,
+     "acc": "702/1120",
+     "tokwin": 1.9,
+     "mswin": 32.5,
+     "gpu": 16.6,
+     "host": 12.1,
+     "load": [
+      4.58,
+      4.86,
+      5.74
+     ]
+    },
+    "markdown": {
+     "tps": 57.7,
+     "tps_reps": [
+      60.4,
+      57.1,
+      57.7
+     ],
+     "acc_pct": 66.9,
+     "acc": "850/1271",
+     "tokwin": 2.3,
+     "mswin": 38.1,
+     "gpu": 17.7,
+     "host": 17.2,
+     "load": [
+      6.17,
+      6.1,
+      6.31
+     ]
+    },
+    "prose": {
+     "tps": 50.7,
+     "tps_reps": [
+      50.3,
+      50.7,
+      55.3
+     ],
+     "acc_pct": 65.3,
+     "acc": "713/1092",
+     "tokwin": 1.9,
+     "mswin": 35.6,
+     "gpu": 16.1,
+     "host": 16.0,
+     "load": [
+      6.81,
+      7.21,
+      7.21
+     ]
+    },
+    "ALL": {
+     "tps": 55.3,
+     "acc_pct": 65.0,
+     "acc": "2265/3483",
+     "tokwin": 1.9,
+     "mswin": 35.6,
+     "gpu": 16.6,
+     "host": 16.0
+    }
+   },
+   "load_before": [
+    3.96,
+    6.53,
+    7.44
+   ],
+   "load_after": [
+    7.34,
+    6.86,
+    7.44
+   ],
+   "warms": [
+    55.5
+   ],
+   "audit": {
+    "draft rows out of range": 0,
+    "no VRAM for the": 0,
+    "WARNING": 3,
+    "is off": 3,
+    "--lookup-max-t": 6,
+    "windows capped": 0
+   },
+   "acc_log_check": [
+    [
+     "code",
+     1,
+     259,
+     419,
+     259,
+     419
+    ],
+    [
+     "code",
+     2,
+     0,
+     0,
+     238,
+     351
+    ],
+    [
+     "code",
+     3,
+     205,
+     350,
+     205,
+     350
+    ],
+    [
+     "markdown",
+     1,
+     0,
+     0,
+     286,
+     420
+    ],
+    [
+     "markdown",
+     2,
+     277,
+     417,
+     277,
+     417
+    ],
+    [
+     "markdown",
+     3,
+     287,
+     434,
+     287,
+     434
+    ],
+    [
+     "prose",
+     1,
+     226,
+     361,
+     226,
+     361
+    ],
+    [
+     "prose",
+     2,
+     245,
+     363,
+     245,
+     363
+    ],
+    [
+     "prose",
+     3,
+     242,
+     368,
+     242,
+     368
+    ]
+   ]
+  }
+ }
+}

@@ -1,0 +1,993 @@
+{
+ "p0": {
+  "arm": "p0",
+  "ok": true,
+  "runs": [
+   {
+    "wall_s": 28.1,
+    "tps": 58.4,
+    "predicted_n": 512,
+    "prompt_n": 257,
+    "prompt_s": 174.7,
+    "draft_n": 362,
+    "draft_accepted": 233,
+    "prompt": "code",
+    "rep": 1,
+    "decode": {
+     "windows": 80,
+     "avgT": 2.5,
+     "tokwin": 2.09,
+     "mswin": 41.17,
+     "adaptwait": 0.11,
+     "gpuwait": 15.74,
+     "host": 21.53,
+     "cpuexp": 5.42,
+     "entries": 7.22,
+     "hits": 16.84,
+     "pcie": 1.12
+    },
+    "acc_log": {
+     "accepted": 87,
+     "of": 120,
+     "pct": 72.5
+    },
+    "suffix": [
+     "5",
+     "13",
+     "15"
+    ]
+   },
+   {
+    "wall_s": 9.12,
+    "tps": 61.8,
+    "predicted_n": 512,
+    "prompt_n": 256,
+    "prompt_s": 311.3,
+    "draft_n": 400,
+    "draft_accepted": 263,
+    "prompt": "code",
+    "rep": 2,
+    "decode": {
+     "windows": 249,
+     "avgT": 2.61,
+     "tokwin": 2.06,
+     "mswin": 33.29,
+     "adaptwait": 0.1,
+     "gpuwait": 15.89,
+     "host": 13.9,
+     "cpuexp": 3.5,
+     "entries": 4.44,
+     "hits": 20.0,
+     "pcie": 1.5
+    },
+    "acc_log": {
+     "accepted": 263,
+     "of": 400,
+     "pct": 65.8
+    },
+    "suffix": [
+     "12",
+     "41",
+     "44"
+    ]
+   },
+   {
+    "wall_s": 9.34,
+    "tps": 60.2,
+    "predicted_n": 512,
+    "prompt_n": 255,
+    "prompt_s": 306.8,
+    "draft_n": 358,
+    "draft_accepted": 248,
+    "prompt": "code",
+    "rep": 3,
+    "decode": {
+     "windows": 264,
+     "avgT": 2.36,
+     "tokwin": 1.94,
+     "mswin": 32.21,
+     "adaptwait": 0.09,
+     "gpuwait": 15.55,
+     "host": 13.24,
+     "cpuexp": 3.32,
+     "entries": 4.07,
+     "hits": 18.01,
+     "pcie": 1.39
+    },
+    "acc_log": {
+     "accepted": 248,
+     "of": 358,
+     "pct": 69.3
+    },
+    "suffix": [
+     "4",
+     "10",
+     "12"
+    ]
+   },
+   {
+    "wall_s": 9.82,
+    "tps": 57.0,
+    "predicted_n": 512,
+    "prompt_n": 260,
+    "prompt_s": 311.4,
+    "draft_n": 445,
+    "draft_accepted": 288,
+    "prompt": "markdown",
+    "rep": 1,
+    "decode": {
+     "windows": 224,
+     "avgT": 2.99,
+     "tokwin": 2.29,
+     "mswin": 40.09,
+     "adaptwait": 0.12,
+     "gpuwait": 16.71,
+     "host": 19.89,
+     "cpuexp": 4.97,
+     "entries": 6.67,
+     "hits": 20.59,
+     "pcie": 2.39
+    },
+    "acc_log": {
+     "accepted": 288,
+     "of": 445,
+     "pct": 64.7
+    },
+    "suffix": [
+     "10",
+     "29",
+     "40"
+    ]
+   },
+   {
+    "wall_s": 9.66,
+    "tps": 57.9,
+    "predicted_n": 512,
+    "prompt_n": 264,
+    "prompt_s": 321.5,
+    "draft_n": 329,
+    "draft_accepted": 246,
+    "prompt": "markdown",
+    "rep": 2,
+    "decode": {
+     "windows": 266,
+     "avgT": 2.24,
+     "tokwin": 1.92,
+     "mswin": 33.23,
+     "adaptwait": 0.1,
+     "gpuwait": 15.22,
+     "host": 14.6,
+     "cpuexp": 3.77,
+     "entries": 4.91,
+     "hits": 15.68,
+     "pcie": 1.65
+    },
+    "acc_log": {
+     "accepted": 246,
+     "of": 329,
+     "pct": 74.8
+    },
+    "suffix": [
+     "17",
+     "55",
+     "57"
+    ]
+   },
+   {
+    "wall_s": 9.15,
+    "tps": 61.4,
+    "predicted_n": 512,
+    "prompt_n": 266,
+    "prompt_s": 328.5,
+    "draft_n": 410,
+    "draft_accepted": 280,
+    "prompt": "markdown",
+    "rep": 3,
+    "decode": {
+     "windows": 232,
+     "avgT": 2.77,
+     "tokwin": 2.21,
+     "mswin": 35.93,
+     "adaptwait": 0.11,
+     "gpuwait": 16.17,
+     "host": 16.28,
+     "cpuexp": 4.22,
+     "entries": 5.41,
+     "hits": 20.18,
+     "pcie": 1.92
+    },
+    "acc_log": {
+     "accepted": 280,
+     "of": 410,
+     "pct": 68.3
+    },
+    "suffix": [
+     "13",
+     "51",
+     "51"
+    ]
+   },
+   {
+    "wall_s": 10.15,
+    "tps": 55.0,
+    "predicted_n": 512,
+    "prompt_n": 258,
+    "prompt_s": 309.4,
+    "draft_n": 367,
+    "draft_accepted": 211,
+    "prompt": "prose",
+    "rep": 1,
+    "decode": {
+     "windows": 301,
+     "avgT": 2.22,
+     "tokwin": 1.7,
+     "mswin": 30.95,
+     "adaptwait": 0.1,
+     "gpuwait": 15.67,
+     "host": 11.83,
+     "cpuexp": 3.14,
+     "entries": 3.89,
+     "hits": 16.95,
+     "pcie": 1.25
+    },
+    "acc_log": {
+     "accepted": 211,
+     "of": 367,
+     "pct": 57.5
+    },
+    "suffix": [
+     "17",
+     "31",
+     "53"
+    ]
+   },
+   {
+    "wall_s": 10.36,
+    "tps": 53.8,
+    "predicted_n": 512,
+    "prompt_n": 257,
+    "prompt_s": 309.8,
+    "draft_n": 323,
+    "draft_accepted": 190,
+    "prompt": "prose",
+    "rep": 2,
+    "decode": {
+     "windows": 322,
+     "avgT": 2.0,
+     "tokwin": 1.59,
+     "mswin": 29.58,
+     "adaptwait": 0.09,
+     "gpuwait": 15.41,
+     "host": 10.72,
+     "cpuexp": 2.84,
+     "entries": 3.51,
+     "hits": 15.32,
+     "pcie": 1.12
+    },
+    "acc_log": {
+     "accepted": 190,
+     "of": 323,
+     "pct": 58.8
+    },
+    "suffix": [
+     "10",
+     "26",
+     "36"
+    ]
+   },
+   {
+    "wall_s": 10.99,
+    "tps": 50.5,
+    "predicted_n": 512,
+    "prompt_n": 255,
+    "prompt_s": 302.1,
+    "draft_n": 332,
+    "draft_accepted": 217,
+    "prompt": "prose",
+    "rep": 3,
+    "decode": {
+     "windows": 295,
+     "avgT": 2.13,
+     "tokwin": 1.74,
+     "mswin": 34.37,
+     "adaptwait": 0.1,
+     "gpuwait": 17.73,
+     "host": 12.98,
+     "cpuexp": 3.23,
+     "entries": 3.99,
+     "hits": 15.86,
+     "pcie": 1.32
+    },
+    "acc_log": {
+     "accepted": 217,
+     "of": 332,
+     "pct": 65.4
+    },
+    "suffix": [
+     "12",
+     "29",
+     "34"
+    ]
+   }
+  ],
+  "startup_excerpt": [
+   "strata generate: expert cache auto: 10.01 GiB free, 384 MiB reserved (+271 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 3751 slots",
+   "strata generate: expert cache 3751 slots, 9.12 GiB of VRAM; policy is",
+   "strata verify: window up to 7 tokens, 80.9 MiB of device buffers",
+   "strata serve: DFlash2 drafter on (/var/home/aaltamirano/Strata-data/draft/flash-next-dflash2.pack, graphs captured in 76 ms); windows up to 7 tokens; no MTP layer is loaded (--draft-fallback none)",
+   "strata serve: conversation cache sized from the free RAM: 6912 MiB for up to 4 parked conversations, so an agent's next turn reuses its prompt (--conversation-cache-mib N sets it, 0 turns it off)",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: adaptive tier asynchronous (--adapt-async 1): up to 192 swaps per round, a round every 4 windows (arena: copy-in only)",
+   "strata serve: 550 MiB of VRAM free with everything loaded"
+  ],
+  "audit": {
+   "draft rows out of range": 0,
+   "no VRAM for the": 0,
+   "WARNING": 2,
+   "is off": 2,
+   "--lookup-max-t": 0,
+   "windows capped": 0
+  },
+  "audit_lines": [
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 398 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 398 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese"
+  ]
+ },
+ "r1_spec8": {
+  "arm": "r1_spec8",
+  "ok": true,
+  "runs": [
+   {
+    "wall_s": 33.46,
+    "tps": 60.5,
+    "predicted_n": 512,
+    "prompt_n": 255,
+    "prompt_s": 70.9,
+    "draft_n": 392,
+    "draft_accepted": 286,
+    "prompt": "code",
+    "rep": 1,
+    "decode": {
+     "windows": 465,
+     "avgT": 1.27,
+     "tokwin": 1.1,
+     "mswin": 40.65,
+     "adaptwait": 0.07,
+     "gpuwait": 32.57,
+     "host": 4.38,
+     "cpuexp": 0.91,
+     "entries": 1.27,
+     "hits": 11.36,
+     "pcie": 0.09
+    },
+    "acc_log": {
+     "accepted": 0,
+     "of": 0,
+     "pct": 0.0
+    },
+    "suffix": [
+     "5",
+     "35",
+     "35"
+    ]
+   },
+   {
+    "wall_s": 12.42,
+    "tps": 49.5,
+    "predicted_n": 512,
+    "prompt_n": 256,
+    "prompt_s": 123.3,
+    "draft_n": 388,
+    "draft_accepted": 243,
+    "prompt": "code",
+    "rep": 2,
+    "decode": {
+     "windows": 269,
+     "avgT": 2.44,
+     "tokwin": 1.9,
+     "mswin": 38.44,
+     "adaptwait": 0.11,
+     "gpuwait": 16.8,
+     "host": 17.84,
+     "cpuexp": 3.35,
+     "entries": 4.53,
+     "hits": 18.26,
+     "pcie": 1.44
+    },
+    "acc_log": {
+     "accepted": 243,
+     "of": 388,
+     "pct": 62.6
+    },
+    "suffix": [
+     "1",
+     "2",
+     "5"
+    ]
+   },
+   {
+    "wall_s": 11.73,
+    "tps": 52.1,
+    "predicted_n": 512,
+    "prompt_n": 257,
+    "prompt_s": 135.2,
+    "draft_n": 384,
+    "draft_accepted": 258,
+    "prompt": "code",
+    "rep": 3,
+    "decode": {
+     "windows": 254,
+     "avgT": 2.51,
+     "tokwin": 2.02,
+     "mswin": 38.68,
+     "adaptwait": 0.11,
+     "gpuwait": 18.25,
+     "host": 14.8,
+     "cpuexp": 3.28,
+     "entries": 4.12,
+     "hits": 19.5,
+     "pcie": 1.39
+    },
+    "acc_log": {
+     "accepted": 258,
+     "of": 384,
+     "pct": 67.2
+    },
+    "suffix": [
+     "1",
+     "2",
+     "5"
+    ]
+   },
+   {
+    "wall_s": 15.69,
+    "tps": 34.6,
+    "predicted_n": 512,
+    "prompt_n": 264,
+    "prompt_s": 296.5,
+    "draft_n": 478,
+    "draft_accepted": 312,
+    "prompt": "markdown",
+    "rep": 1,
+    "decode": {
+     "windows": 200,
+     "avgT": 3.39,
+     "tokwin": 2.56,
+     "mswin": 73.95,
+     "adaptwait": 0.13,
+     "gpuwait": 41.57,
+     "host": 28.58,
+     "cpuexp": 5.2,
+     "entries": 7.42,
+     "hits": 23.61,
+     "pcie": 2.55
+    },
+    "acc_log": {
+     "accepted": 312,
+     "of": 478,
+     "pct": 65.3
+    },
+    "suffix": [
+     "10",
+     "46",
+     "46"
+    ]
+   },
+   {
+    "wall_s": 13.49,
+    "tps": 45.6,
+    "predicted_n": 512,
+    "prompt_n": 262,
+    "prompt_s": 116.6,
+    "draft_n": 452,
+    "draft_accepted": 289,
+    "prompt": "markdown",
+    "rep": 2,
+    "decode": {
+     "windows": 223,
+     "avgT": 3.03,
+     "tokwin": 2.3,
+     "mswin": 50.38,
+     "adaptwait": 0.12,
+     "gpuwait": 24.41,
+     "host": 20.73,
+     "cpuexp": 4.31,
+     "entries": 5.78,
+     "hits": 22.27,
+     "pcie": 1.99
+    },
+    "acc_log": {
+     "accepted": 289,
+     "of": 452,
+     "pct": 63.9
+    },
+    "suffix": [
+     "8",
+     "29",
+     "32"
+    ]
+   },
+   {
+    "wall_s": 12.04,
+    "tps": 55.9,
+    "predicted_n": 512,
+    "prompt_n": 268,
+    "prompt_s": 92.9,
+    "draft_n": 504,
+    "draft_accepted": 314,
+    "prompt": "markdown",
+    "rep": 3,
+    "decode": {
+     "windows": 198,
+     "avgT": 3.55,
+     "tokwin": 2.59,
+     "mswin": 46.22,
+     "adaptwait": 0.13,
+     "gpuwait": 17.6,
+     "host": 24.86,
+     "cpuexp": 5.23,
+     "entries": 7.4,
+     "hits": 25.18,
+     "pcie": 2.56
+    },
+    "acc_log": {
+     "accepted": 314,
+     "of": 504,
+     "pct": 62.3
+    },
+    "suffix": [
+     "17",
+     "69",
+     "78"
+    ]
+   },
+   {
+    "wall_s": 13.88,
+    "tps": 43.0,
+    "predicted_n": 512,
+    "prompt_n": 256,
+    "prompt_s": 129.7,
+    "draft_n": 232,
+    "draft_accepted": 26,
+    "prompt": "prose",
+    "rep": 1,
+    "decode": {
+     "windows": 486,
+     "avgT": 1.48,
+     "tokwin": 1.05,
+     "mswin": 24.48,
+     "adaptwait": 0.08,
+     "gpuwait": 16.12,
+     "host": 4.51,
+     "cpuexp": 0.81,
+     "entries": 1.04,
+     "hits": 13.44,
+     "pcie": 0.26
+    },
+    "acc_log": {
+     "accepted": 26,
+     "of": 232,
+     "pct": 11.2
+    },
+    "suffix": [
+     "2",
+     "2",
+     "10"
+    ]
+   },
+   {
+    "wall_s": 30.2,
+    "tps": 50.8,
+    "predicted_n": 512,
+    "prompt_n": 256,
+    "prompt_s": 154.3,
+    "draft_n": 348,
+    "draft_accepted": 213,
+    "prompt": "prose",
+    "rep": 2,
+    "decode": {
+     "windows": 299,
+     "avgT": 2.16,
+     "tokwin": 1.71,
+     "mswin": 33.72,
+     "adaptwait": 0.11,
+     "gpuwait": 15.38,
+     "host": 14.7,
+     "cpuexp": 3.84,
+     "entries": 4.82,
+     "hits": 15.72,
+     "pcie": 1.03
+    },
+    "acc_log": {
+     "accepted": 0,
+     "of": 0,
+     "pct": 0.0
+    },
+    "suffix": [
+     "2",
+     "4",
+     "11"
+    ]
+   },
+   {
+    "wall_s": 9.82,
+    "tps": 57.1,
+    "predicted_n": 512,
+    "prompt_n": 258,
+    "prompt_s": 304.9,
+    "draft_n": 397,
+    "draft_accepted": 243,
+    "prompt": "prose",
+    "rep": 3,
+    "decode": {
+     "windows": 269,
+     "avgT": 2.48,
+     "tokwin": 1.9,
+     "mswin": 33.36,
+     "adaptwait": 0.1,
+     "gpuwait": 16.18,
+     "host": 13.7,
+     "cpuexp": 3.69,
+     "entries": 4.91,
+     "hits": 18.29,
+     "pcie": 1.39
+    },
+    "acc_log": {
+     "accepted": 243,
+     "of": 397,
+     "pct": 61.2
+    },
+    "suffix": [
+     "2",
+     "8",
+     "14"
+    ]
+   }
+  ],
+  "startup_excerpt": [
+   "strata generate: expert cache auto: 10.01 GiB free, 384 MiB reserved (+272 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 3751 slots",
+   "strata generate: expert cache 3751 slots, 9.12 GiB of VRAM; policy is",
+   "strata verify: window up to 8 tokens, 86.8 MiB of device buffers",
+   "strata serve: DFlash2 drafter on (/var/home/aaltamirano/Strata-data/draft/flash-next-dflash2.pack, graphs captured in 93 ms); windows up to 8 tokens; no MTP layer is loaded (--draft-fallback none)",
+   "strata serve: conversation cache sized from the free RAM: 5632 MiB for up to 4 parked conversations, so an agent's next turn reuses its prompt (--conversation-cache-mib N sets it, 0 turns it off)",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: adaptive tier asynchronous (--adapt-async 1): up to 192 swaps per round, a round every 4 windows (arena: copy-in only)",
+   "strata serve: 544 MiB of VRAM free with everything loaded"
+  ],
+  "audit": {
+   "draft rows out of range": 0,
+   "no VRAM for the": 0,
+   "WARNING": 4,
+   "is off": 4,
+   "--lookup-max-t": 0,
+   "windows capped": 0
+  },
+  "audit_lines": [
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 404 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 390 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 386 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 386 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese"
+  ]
+ },
+ "r2_lookup8": {
+  "arm": "r2_lookup8",
+  "ok": true,
+  "runs": [
+   {
+    "wall_s": 10.48,
+    "tps": 53.0,
+    "predicted_n": 512,
+    "prompt_n": 258,
+    "prompt_s": 315.1,
+    "draft_n": 333,
+    "draft_accepted": 204,
+    "prompt": "code",
+    "rep": 1,
+    "decode": {
+     "windows": 242,
+     "avgT": 2.69,
+     "tokwin": 2.12,
+     "mswin": 37.62,
+     "adaptwait": 0.1,
+     "gpuwait": 16.78,
+     "host": 17.14,
+     "cpuexp": 4.44,
+     "entries": 5.93,
+     "hits": 19.49,
+     "pcie": 1.41
+    },
+    "acc_log": {
+     "accepted": 270,
+     "of": 410,
+     "pct": 65.9
+    },
+    "suffix": [
+     "15",
+     "61",
+     "72"
+    ]
+   },
+   {
+    "wall_s": 26.96,
+    "tps": 58.9,
+    "predicted_n": 512,
+    "prompt_n": 254,
+    "prompt_s": 175.3,
+    "draft_n": 359,
+    "draft_accepted": 245,
+    "prompt": "code",
+    "rep": 2,
+    "decode": {
+     "windows": 267,
+     "avgT": 2.34,
+     "tokwin": 1.92,
+     "mswin": 32.55,
+     "adaptwait": 0.1,
+     "gpuwait": 15.95,
+     "host": 13.01,
+     "cpuexp": 3.5,
+     "entries": 4.3,
+     "hits": 17.99,
+     "pcie": 1.09
+    },
+    "acc_log": {
+     "accepted": 0,
+     "of": 0,
+     "pct": 0.0
+    },
+    "suffix": [
+     "14",
+     "61",
+     "67"
+    ]
+   },
+   {
+    "wall_s": 24.76,
+    "tps": 59.0,
+    "predicted_n": 512,
+    "prompt_n": 256,
+    "prompt_s": 172.6,
+    "draft_n": 358,
+    "draft_accepted": 248,
+    "prompt": "code",
+    "rep": 3,
+    "decode": {
+     "windows": 264,
+     "avgT": 2.36,
+     "tokwin": 1.94,
+     "mswin": 32.9,
+     "adaptwait": 0.1,
+     "gpuwait": 16.18,
+     "host": 12.83,
+     "cpuexp": 3.41,
+     "entries": 4.31,
+     "hits": 18.19,
+     "pcie": 1.0
+    },
+    "acc_log": {
+     "accepted": 0,
+     "of": 0,
+     "pct": 0.0
+    },
+    "suffix": [
+     "14",
+     "45",
+     "55"
+    ]
+   },
+   {
+    "wall_s": 9.34,
+    "tps": 60.6,
+    "predicted_n": 512,
+    "prompt_n": 268,
+    "prompt_s": 304.7,
+    "draft_n": 418,
+    "draft_accepted": 299,
+    "prompt": "markdown",
+    "rep": 1,
+    "decode": {
+     "windows": 213,
+     "avgT": 2.96,
+     "tokwin": 2.4,
+     "mswin": 39.68,
+     "adaptwait": 0.12,
+     "gpuwait": 16.9,
+     "host": 19.17,
+     "cpuexp": 4.79,
+     "entries": 6.57,
+     "hits": 20.54,
+     "pcie": 2.29
+    },
+    "acc_log": {
+     "accepted": 299,
+     "of": 418,
+     "pct": 71.5
+    },
+    "suffix": [
+     "13",
+     "59",
+     "68"
+    ]
+   },
+   {
+    "wall_s": 9.47,
+    "tps": 61.6,
+    "predicted_n": 512,
+    "prompt_n": 261,
+    "prompt_s": 225.5,
+    "draft_n": 395,
+    "draft_accepted": 287,
+    "prompt": "markdown",
+    "rep": 2,
+    "decode": {
+     "windows": 225,
+     "avgT": 2.76,
+     "tokwin": 2.28,
+     "mswin": 36.93,
+     "adaptwait": 0.11,
+     "gpuwait": 15.25,
+     "host": 18.05,
+     "cpuexp": 4.49,
+     "entries": 6.12,
+     "hits": 19.15,
+     "pcie": 2.08
+    },
+    "acc_log": {
+     "accepted": 287,
+     "of": 395,
+     "pct": 72.7
+    },
+    "suffix": [
+     "14",
+     "66",
+     "78"
+    ]
+   },
+   {
+    "wall_s": 9.42,
+    "tps": 62.8,
+    "predicted_n": 512,
+    "prompt_n": 263,
+    "prompt_s": 207.6,
+    "draft_n": 427,
+    "draft_accepted": 296,
+    "prompt": "markdown",
+    "rep": 3,
+    "decode": {
+     "windows": 216,
+     "avgT": 2.98,
+     "tokwin": 2.37,
+     "mswin": 37.72,
+     "adaptwait": 0.11,
+     "gpuwait": 17.17,
+     "host": 17.03,
+     "cpuexp": 4.32,
+     "entries": 5.71,
+     "hits": 21.87,
+     "pcie": 1.99
+    },
+    "acc_log": {
+     "accepted": 296,
+     "of": 427,
+     "pct": 69.3
+    },
+    "suffix": [
+     "10",
+     "59",
+     "63"
+    ]
+   },
+   {
+    "error": "<HTTPError 503: 'Service Unavailable'>",
+    "prompt": "prose",
+    "rep": 1,
+    "decode": null,
+    "acc_log": null,
+    "suffix": null,
+    "log_missing": "decode acc"
+   },
+   {
+    "wall_s": 35.38,
+    "tps": 36.7,
+    "predicted_n": 512,
+    "prompt_n": 258,
+    "prompt_s": 140.6,
+    "draft_n": 249,
+    "draft_accepted": 92,
+    "prompt": "prose",
+    "rep": 2,
+    "decode": {
+     "windows": 420,
+     "avgT": 1.59,
+     "tokwin": 1.22,
+     "mswin": 33.22,
+     "adaptwait": 0.1,
+     "gpuwait": 17.66,
+     "host": 10.77,
+     "cpuexp": 1.43,
+     "entries": 1.78,
+     "hits": 13.67,
+     "pcie": 0.46
+    },
+    "acc_log": {
+     "accepted": 0,
+     "of": 0,
+     "pct": 0.0
+    },
+    "suffix": [
+     "8",
+     "31",
+     "39"
+    ]
+   },
+   {
+    "wall_s": 7.25,
+    "tps": 42.9,
+    "predicted_n": 239,
+    "prompt_n": 259,
+    "prompt_s": 308.7,
+    "draft_n": 72,
+    "draft_accepted": 0,
+    "prompt": "prose",
+    "rep": 3,
+    "decode": {
+     "windows": 239,
+     "avgT": 1.3,
+     "tokwin": 1.0,
+     "mswin": 23.32,
+     "adaptwait": 0.06,
+     "gpuwait": 17.19,
+     "host": 2.15,
+     "cpuexp": 0.29,
+     "entries": 0.3,
+     "hits": 12.69,
+     "pcie": 0.14
+    },
+    "acc_log": {
+     "accepted": 0,
+     "of": 0,
+     "pct": 0.0
+    },
+    "suffix": null
+   }
+  ],
+  "startup_excerpt": [
+   "[strata] 2026-12-10 07:27:30 engine started: /var/home/aaltamirano/Documents/GitHub/strata-mxfp4-rdna/engine/strata --serve --expert-profile-save-every 10 --max-context 262144 --prompt-cache 10 --prompt-cache-every 8192 --prompt-cache-tail --ple-io d",
+   "strata generate: expert cache auto: 10.01 GiB free, 384 MiB reserved (+272 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 3751 slots",
+   "strata generate: expert cache 3751 slots, 9.12 GiB of VRAM; policy is",
+   "strata verify: window up to 8 tokens, 86.8 MiB of device buffers",
+   "strata serve: DFlash2 drafter on (/var/home/aaltamirano/Strata-data/draft/flash-next-dflash2.pack, graphs captured in 53 ms); windows up to 8 tokens; no MTP layer is loaded (--draft-fallback none)",
+   "strata serve: conversation cache sized from the free RAM: 7680 MiB for up to 4 parked conversations, so an agent's next turn reuses its prompt (--conversation-cache-mib N sets it, 0 turns it off)",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: adaptive tier asynchronous (--adapt-async 1): up to 192 swaps per round, a round every 4 windows (arena: copy-in only)",
+   "strata serve: 544 MiB of VRAM free with everything loaded",
+   "strata serve: --lookup-max-t 8: MTP windows up to 5 tokens, window sizes 1,2,3,4,5,6,7,8"
+  ],
+  "audit": {
+   "draft rows out of range": 0,
+   "no VRAM for the": 0,
+   "WARNING": 5,
+   "is off": 5,
+   "--lookup-max-t": 10,
+   "windows capped": 0
+  },
+  "audit_lines": [
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 386 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 390 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 390 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 404 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese",
+   "strata serve: STRATA_ADAPT_OVERLAP=1 is off: not with --adapt-async",
+   "strata serve: WARNING: only 386 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-rese"
+  ]
+ }
+}
