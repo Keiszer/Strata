@@ -1,0 +1,13 @@
+nm -C opt3_bench | grep ple_rows160_kernel:
+0000000000032be0 D ple_rows160_kernel(unsigned short const*, unsigned int const*, float*, int)
+000000000000e840 T __device_stub__ple_rows160_kernel(unsigned short const*, unsigned int const*, float*, int)
+
+probe512 (O_DIRECT alignment on the real shard):
+see report text
+len512 off16777216 -> 512 errno=0 Success
+len512 off16777728 -> 512 errno=0 Success
+len512 off16777536 -> -1 errno=22 Invalid argument
+len4096 off16777728 -> 4096 errno=0 Success
+len320unalignedbuf-off512 -> -1 errno=22 Invalid argument
+buffered 512 -> 512
+direct-vs-buffered memcmp512 = 0 (r3=512)
