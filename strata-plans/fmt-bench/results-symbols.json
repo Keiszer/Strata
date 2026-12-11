@@ -1,0 +1,222 @@
+{
+ "artifacts": {
+  "strata": {
+   "bytes": 61039248,
+   "symbols": {
+    "launch_gu<39>": [
+     "000000000347d1c0 t void strata::kernels::(anonymous namespace)::launch_gu<39>(dim3, ihipStream_t*, unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout con"
+    ],
+    "launch_down<39>": [
+     "00000000034808f0 t void strata::kernels::(anonymous namespace)::launch_down<39>(dim3, ihipStream_t*, unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout c"
+    ],
+    "native_gu_kernel<39>": [
+     "0000000003811ed8 d void strata::kernels::(anonymous namespace)::native_gu_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout, float*, float*)",
+     "0000000003495670 t void strata::kernels::(anonymous namespace)::__device_stub__native_gu_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout, f"
+    ],
+    "native_down_kernel<39>": [
+     "0000000003812018 d void strata::kernels::(anonymous namespace)::native_down_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout, float*)",
+     "0000000003497720 t void strata::kernels::(anonymous namespace)::__device_stub__native_down_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout,"
+    ],
+    "native_gu_multi_kernel": [
+     "0000000003811dc8 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<12, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayo",
+     "0000000003811dd0 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<12, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayou",
+     "0000000003811de0 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<13, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayo",
+     "0000000003811de8 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<13, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayou",
+     "0000000003811e50 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<144, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLay",
+     "0000000003811e58 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<144, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayo"
+    ],
+    "native_down_multi_kernel": [
+     "0000000003811b90 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<13, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa",
+     "0000000003811b98 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<13, true, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLay",
+     "0000000003811f98 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<144, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa",
+     "0000000003811fa8 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<144, true, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa",
+     "0000000003811fa0 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<144, true, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLay",
+     "0000000003811fb8 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<146, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa"
+    ],
+    "swiglu_q8_1_entries_kernel": [
+     "0000000003811290 d strata::kernels::(anonymous namespace)::swiglu_q8_1_entries_kernel(float const*, float const*, int const*, int const*, int, block_q8_1*)",
+     "000000000347d690 t strata::kernels::(anonymous namespace)::__device_stub__swiglu_q8_1_entries_kernel(float const*, float const*, int const*, int const*, int, block_q8_1*)"
+    ],
+    "mmvq_kernel<8>": [
+     "0000000003811820 d void strata::kernels::(anonymous namespace)::mmvq_kernel<8>(unsigned char const*, unsigned long, block_q8_1 const*, float*, int, int, int)",
+     "000000000348a310 t void strata::kernels::(anonymous namespace)::__device_stub__mmvq_kernel<8>(unsigned char const*, unsigned long, block_q8_1 const*, float*, int, int, int)"
+    ],
+    "native_q8_0_mmvq": [
+     "0000000003372de0 T strata::kernels::native_q8_0_mmvq(void const*, void const*, float*, int, int, int, void*)"
+    ],
+    "native_mmvq(": [
+     "0000000003373ed0 T strata::kernels::native_mmvq(int, void const*, void const*, float*, int, int, int, void*)"
+    ],
+    "small_mmvq": [
+     "0000000003373790 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::IQ4NLBlock, 4>(void const*, void const*, float*, int, int, int, void*)",
+     "0000000003370d50 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::Q40Block, 4>(void const*, void const*, float*, int, int, int, void*)",
+     "00000000033712d0 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::Q50Block, 4>(void const*, void const*, float*, int, int, int, void*)",
+     "0000000003373210 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::Q80Block, 8>(void const*, void const*, float*, int, int, int, void*)",
+     "000000000380f210 d void strata::kernels::(anonymous namespace)::native_small_mmvq_kernel<strata::kernels::(anonymous namespace)::IQ4NLBlock, 4, false>(strata::kernels::(anonymous namespace)::IQ4NLBlock const*, strata::ke",
+     "000000000380f208 d void strata::kernels::(anonymous namespace)::native_small_mmvq_kernel<strata::kernels::(anonymous namespace)::IQ4NLBlock, 4, true>(strata::kernels::(anonymous namespace)::IQ4NLBlock const*, strata::ker"
+    ],
+    "bf16_f32_mmvf_kernel<256>": [
+     "000000000380f9b8 d void strata::kernels::(anonymous namespace)::bf16_f32_mmvf_kernel<256>(float const*, unsigned short const*, float*, int, int)",
+     "00000000033e5340 t void strata::kernels::(anonymous namespace)::__device_stub__bf16_f32_mmvf_kernel<256>(float const*, unsigned short const*, float*, int, int)"
+    ],
+    "bf16_gemv_fp32_mmvf": [
+     "00000000033dd910 T strata::kernels::bf16_gemv_fp32_mmvf(float const*, unsigned short const*, float*, long, long, void*)",
+     "00000000033e53e0 T strata::kernels::bf16_gemv_fp32_mmvf_cols(float const*, unsigned short const*, float*, long, long, int, void*)",
+     "00000000033db8b0 T strata::kernels::bf16_gemv_fp32_mmvf_multi(float const*, long, unsigned short const*, float*, long, long, long, int, void*)",
+     "00000000033d5a60 T strata::kernels::bf16_gemv_fp32_mmvf_multi_aux(float const*, long, unsigned short const*, float*, long, long, long, int, unsigned short const*, float*, long, void*)",
+     "000000000386e470 b strata::kernels::bf16_gemv_fp32_mmvf_multi(float const*, long, unsigned short const*, float*, long, long, long, int, void*)::rows",
+     "000000000386e460 b strata::kernels::bf16_gemv_fp32_mmvf_multi_aux(float const*, long, unsigned short const*, float*, long, long, long, int, unsigned short const*, float*, long, void*)::rows"
+    ],
+    "k_gemv_f32": [
+     "000000000380a488 d (anonymous namespace)::k_gemv_f32(float const*, float const*, float*, int, int)",
+     "0000000002fb73f0 t (anonymous namespace)::__device_stub__k_gemv_f32(float const*, float const*, float*, int, int)"
+    ],
+    "PleTable::gather_batch": [
+     "00000000034a4d80 T strata::kernels::PleTable::gather_batch(unsigned int const*, unsigned long, float*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)",
+     "00000000034a874a t strata::kernels::PleTable::gather_batch(unsigned int const*, unsigned long, float*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) [clone .cold]"
+    ],
+    "ple_iq4nl_dequant": [
+     "000000000380fd98 d strata::kernels::(anonymous namespace)::ple_iq4nl_dequant_kernel(unsigned char const*, long, float*)",
+     "00000000033fc580 t strata::kernels::(anonymous namespace)::__device_stub__ple_iq4nl_dequant_kernel(unsigned char const*, long, float*)",
+     "00000000033fc4a0 T strata::kernels::ple_iq4nl_dequant(unsigned char const*, long, float*, void*)"
+    ]
+   }
+  },
+  "libstrata_kernels.a": {
+   "bytes": 34069810,
+   "symbols": {
+    "launch_gu<39>": [
+     "0000000000023440 t void strata::kernels::(anonymous namespace)::launch_gu<39>(dim3, ihipStream_t*, unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout con"
+    ],
+    "launch_down<39>": [
+     "0000000000026b70 t void strata::kernels::(anonymous namespace)::launch_down<39>(dim3, ihipStream_t*, unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout c"
+    ],
+    "native_gu_kernel<39>": [
+     "0000000000000cc8 d void strata::kernels::(anonymous namespace)::native_gu_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout, float*, float*)",
+     "000000000003b8f0 t void strata::kernels::(anonymous namespace)::__device_stub__native_gu_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout, f"
+    ],
+    "native_down_kernel<39>": [
+     "0000000000000e08 d void strata::kernels::(anonymous namespace)::native_down_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout, float*)",
+     "000000000003d9a0 t void strata::kernels::(anonymous namespace)::__device_stub__native_down_kernel<39>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayout,"
+    ],
+    "native_gu_multi_kernel": [
+     "0000000000000bb8 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<12, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayo",
+     "0000000000000bc0 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<12, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayou",
+     "0000000000000bd0 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<13, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayo",
+     "0000000000000bd8 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<13, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayou",
+     "0000000000000c40 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<144, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLay",
+     "0000000000000c48 d void strata::kernels::(anonymous namespace)::native_gu_multi_kernel<144, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLayo"
+    ],
+    "native_down_multi_kernel": [
+     "0000000000000980 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<13, false, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa",
+     "0000000000000988 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<13, true, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLay",
+     "0000000000000d88 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<144, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa",
+     "0000000000000d98 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<144, true, false>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa",
+     "0000000000000d90 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<144, true, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLay",
+     "0000000000000da8 d void strata::kernels::(anonymous namespace)::native_down_multi_kernel<146, false, true>(unsigned long long const*, int const*, int const*, int const*, block_q8_1 const*, strata::kernels::NativeExpertLa"
+    ],
+    "swiglu_q8_1_entries_kernel": [
+     "0000000000000080 d strata::kernels::(anonymous namespace)::swiglu_q8_1_entries_kernel(float const*, float const*, int const*, int const*, int, block_q8_1*)",
+     "0000000000023910 t strata::kernels::(anonymous namespace)::__device_stub__swiglu_q8_1_entries_kernel(float const*, float const*, int const*, int const*, int, block_q8_1*)"
+    ],
+    "mmvq_kernel<8>": [
+     "0000000000000610 d void strata::kernels::(anonymous namespace)::mmvq_kernel<8>(unsigned char const*, unsigned long, block_q8_1 const*, float*, int, int, int)",
+     "0000000000030590 t void strata::kernels::(anonymous namespace)::__device_stub__mmvq_kernel<8>(unsigned char const*, unsigned long, block_q8_1 const*, float*, int, int, int)"
+    ],
+    "native_q8_0_mmvq": [
+     "0000000000033d70 T strata::kernels::native_q8_0_mmvq(void const*, void const*, float*, int, int, int, void*)"
+    ],
+    "native_mmvq(": [
+     "U strata::kernels::native_mmvq(int, void const*, void const*, float*, int, int, int, void*)",
+     "0000000000034e60 T strata::kernels::native_mmvq(int, void const*, void const*, float*, int, int, int, void*)",
+     "U strata::kernels::native_mmvq(int, void const*, void const*, float*, int, int, int, void*)"
+    ],
+    "small_mmvq": [
+     "0000000000034720 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::IQ4NLBlock, 4>(void const*, void const*, float*, int, int, int, void*)",
+     "0000000000031ce0 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::Q40Block, 4>(void const*, void const*, float*, int, int, int, void*)",
+     "0000000000032260 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::Q50Block, 4>(void const*, void const*, float*, int, int, int, void*)",
+     "00000000000341a0 t void strata::kernels::(anonymous namespace)::small_mmvq<strata::kernels::(anonymous namespace)::Q80Block, 8>(void const*, void const*, float*, int, int, int, void*)",
+     "0000000000001e60 d void strata::kernels::(anonymous namespace)::native_small_mmvq_kernel<strata::kernels::(anonymous namespace)::IQ4NLBlock, 4, false>(strata::kernels::(anonymous namespace)::IQ4NLBlock const*, strata::ke",
+     "0000000000001e58 d void strata::kernels::(anonymous namespace)::native_small_mmvq_kernel<strata::kernels::(anonymous namespace)::IQ4NLBlock, 4, true>(strata::kernels::(anonymous namespace)::IQ4NLBlock const*, strata::ker"
+    ],
+    "bf16_f32_mmvf_kernel<256>": [
+     "00000000000003f8 d void strata::kernels::(anonymous namespace)::bf16_f32_mmvf_kernel<256>(float const*, unsigned short const*, float*, int, int)",
+     "000000000000f8e0 t void strata::kernels::(anonymous namespace)::__device_stub__bf16_f32_mmvf_kernel<256>(float const*, unsigned short const*, float*, int, int)"
+    ],
+    "bf16_gemv_fp32_mmvf": [
+     "U strata::kernels::bf16_gemv_fp32_mmvf(float const*, unsigned short const*, float*, long, long, void*)",
+     "U strata::kernels::bf16_gemv_fp32_mmvf_multi(float const*, long, unsigned short const*, float*, long, long, long, int, void*)",
+     "U strata::kernels::bf16_gemv_fp32_mmvf(float const*, unsigned short const*, float*, long, long, void*)",
+     "U strata::kernels::bf16_gemv_fp32_mmvf_multi(float const*, long, unsigned short const*, float*, long, long, long, int, void*)",
+     "0000000000007eb0 T strata::kernels::bf16_gemv_fp32_mmvf(float const*, unsigned short const*, float*, long, long, void*)",
+     "000000000000f980 T strata::kernels::bf16_gemv_fp32_mmvf_cols(float const*, unsigned short const*, float*, long, long, int, void*)"
+    ],
+    "PleTable::gather_batch": [
+     "0000000000003a40 T strata::kernels::PleTable::gather_batch(unsigned int const*, unsigned long, float*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&)",
+     "00000000000002ba t strata::kernels::PleTable::gather_batch(unsigned int const*, unsigned long, float*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&) [clone .cold]"
+    ],
+    "ple_iq4nl_dequant": [
+     "0000000000000040 d strata::kernels::(anonymous namespace)::ple_iq4nl_dequant_kernel(unsigned char const*, long, float*)",
+     "00000000000021a0 t strata::kernels::(anonymous namespace)::__device_stub__ple_iq4nl_dequant_kernel(unsigned char const*, long, float*)",
+     "00000000000020c0 T strata::kernels::ple_iq4nl_dequant(unsigned char const*, long, float*, void*)"
+    ]
+   }
+  },
+  "libstrata_qwen35.a": {
+   "bytes": 1102184,
+   "symbols": {
+    "native_mmvq(": [
+     "U strata::kernels::native_mmvq(int, void const*, void const*, float*, int, int, int, void*)"
+    ],
+    "k_gemv_f32": [
+     "00000000000001d8 d (anonymous namespace)::k_gemv_f32(float const*, float const*, float*, int, int)",
+     "0000000000021a40 t (anonymous namespace)::__device_stub__k_gemv_f32(float const*, float const*, float*, int, int)"
+    ]
+   }
+  }
+ },
+ "objects": {
+  "CMakeFiles/strata_kernels.dir/src/kernels/cuda/iq_kernels.cu.o": {
+   "bytes": 6769224,
+   "folded_kernel_symbols": 0,
+   "folded_any_symbols": 0
+  },
+  "CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_mmvq.cu.o": {
+   "bytes": 14354584,
+   "folded_kernel_symbols": 0,
+   "folded_any_symbols": 0
+  },
+  "CMakeFiles/strata_kernels.dir/src/kernels/cuda/native_bf16.cu.o": {
+   "bytes": 1511336,
+   "folded_kernel_symbols": 0,
+   "folded_any_symbols": 0
+  },
+  "CMakeFiles/strata_prefill.dir/src/prefill/mxfp4_folded.cu.o": {
+   "bytes": 1536,
+   "folded_kernel_symbols": 0,
+   "folded_any_symbols": 3
+  },
+  "CMakeFiles/strata_kernels.dir/src/kernels/ngram.cpp.o": {
+   "bytes": 141912,
+   "folded_kernel_symbols": 0,
+   "folded_any_symbols": 0
+  }
+ },
+ "k_gemv_f32_verbatim_whitespace_normalized": true,
+ "k_gemv_f32_q36_lines": [
+  "__global__ void k_gemv_f32(const float* W, const float* x, float* y, int n_in, int n_out) {",
+  "const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;",
+  "const int o = blockIdx.x * 8 + warp;",
+  "if (o >= n_out) return;",
+  "const float4* wr = (const float4*) (W + (size_t) o * n_in);",
+  "const float4* xr = (const float4*) (x + (size_t) blockIdx.y * n_in);",
+  "float acc = 0.f;",
+  "for (int i = lane; i < n_in / 4; i += 32) {",
+  "const float4 a = wr[i], b = xr[i];",
+  "acc += a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;",
+  "}",
+  "for (int m = 16; m > 0; m >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, m);",
+  "if (lane == 0) y[(size_t) blockIdx.y * n_out + o] = acc;",
+  "}"
+ ]
+}

@@ -1,0 +1,484 @@
+{
+ "peak_denominator_gbs": 643.3,
+ "device": {
+  "type": "info",
+  "device": "AMD Radeon RX 9070",
+  "arch": "gfx1201",
+  "sms": 28,
+  "l2_kib": 8192,
+  "total_bytes": 17095983104,
+  "mem_clock_khz": 1258000,
+  "bus_width": 256,
+  "load1m_start": 0.09,
+  "env_STRATA_Q8_PACKED": "",
+  "env_STRATA_EXPDEC": "",
+  "env_STRATA_GROUPED_V1": ""
+ },
+ "control_gbs_reps": [
+  640.692,
+  637.921,
+  637.687
+ ],
+ "control_median_gbs": 637.921,
+ "control_valid": true,
+ "checks": [
+  {
+   "type": "check",
+   "shape": "positive_control_2gib_read",
+   "ok": true,
+   "metric": 637.921,
+   "note": "control >=600 GB/s, session valid"
+  },
+  {
+   "type": "check",
+   "shape": "mxfp4_expdec_takes",
+   "ok": true,
+   "metric": 0,
+   "note": "EXPDEC does not cover type 39: default kernels run"
+  },
+  {
+   "type": "check",
+   "shape": "mxfp4_gu_vs_cpu",
+   "ok": true,
+   "metric": 3.39632e-07,
+   "note": "gate/up scratch vs CPU MXFP4 oracle (maxdiff/rms)"
+  },
+  {
+   "type": "check",
+   "shape": "mxfp4_down_vs_cpu",
+   "ok": true,
+   "metric": 3.72424e-07,
+   "note": "down out vs CPU MXFP4 oracle from kernel hq (maxdiff/rms)"
+  },
+  {
+   "type": "check",
+   "shape": "q8_0_attn_q_vs_cpu",
+   "ok": true,
+   "metric": 2.82893e-07,
+   "note": "first 64 rows vs CPU Q8_0 oracle from device xq"
+  },
+  {
+   "type": "check",
+   "shape": "q8_0_head_vs_cpu",
+   "ok": true,
+   "metric": 2.15155e-07,
+   "note": "first 64 rows vs CPU Q8_0 oracle from device xq"
+  },
+  {
+   "type": "check",
+   "shape": "bf16_indexer_q_vs_cpu",
+   "ok": true,
+   "metric": 2.67295e-07,
+   "note": "full GEMV vs CPU BF16 oracle"
+  },
+  {
+   "type": "check",
+   "shape": "bf16_router_bf16_vs_cpu",
+   "ok": true,
+   "metric": 3.25274e-07,
+   "note": "full GEMV vs CPU BF16 oracle"
+  },
+  {
+   "type": "check",
+   "shape": "f32_router_vs_cpu",
+   "ok": true,
+   "metric": 3.8303e-07,
+   "note": "full GEMV vs CPU F32 oracle (k_gemv_f32 verbatim from q36_engine.cu:210)"
+  },
+  {
+   "type": "check",
+   "shape": "ple_gather_vs_file",
+   "ok": true,
+   "metric": 0.00774735,
+   "note": "gather_batch == file bytes dequantized (exact) + read_row"
+  }
+ ],
+ "shapes": {
+  "bf16_indexer_q": {
+   "median_gbs": 349.396,
+   "pct_of_643_3": 54.31307321622882,
+   "median_us_per_call": 7.5028,
+   "bytes_per_call": 2621440,
+   "T": 1,
+   "method": "graph",
+   "kernel": "bf16_f32_mmvf_kernel<256>",
+   "grid": "(512,1)x256",
+   "entry": "bf16_gemv_fp32_mmvf (layer.cpp project_bf16, native_bf16=true)",
+   "n_reps": 7,
+   "gbs_reps": [
+    348.547,
+    348.706,
+    349.169,
+    349.396,
+    349.852,
+    350.437,
+    350.726
+   ],
+   "us_reps": [
+    7.521,
+    7.5176,
+    7.5077,
+    7.5028,
+    7.493,
+    7.4805,
+    7.4743
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "bf16_router_bf16": {
+   "median_gbs": 240.108,
+   "pct_of_643_3": 37.3244209544536,
+   "median_us_per_call": 5.4589,
+   "bytes_per_call": 1310720,
+   "T": 1,
+   "method": "graph",
+   "kernel": "bf16_f32_mmvf_kernel<256>",
+   "grid": "(256,1)x256",
+   "entry": "bf16_gemv_fp32_mmvf (layer.cpp project_bf16, native_bf16=true)",
+   "n_reps": 7,
+   "gbs_reps": [
+    238.478,
+    239.192,
+    239.437,
+    240.108,
+    240.436,
+    240.906,
+    241.474
+   ],
+   "us_reps": [
+    5.4962,
+    5.4798,
+    5.4742,
+    5.4589,
+    5.4514,
+    5.4408,
+    5.428
+   ],
+   "load_max": 0.25,
+   "provisional": false
+  },
+  "f32_router": {
+   "median_gbs": 354.419,
+   "pct_of_643_3": 55.093890875174885,
+   "median_us_per_call": 7.3964,
+   "bytes_per_call": 2621440,
+   "T": 1,
+   "method": "graph",
+   "kernel": "(anonymous namespace)::k_gemv_f32 (verbatim q36_engine.cu:210-223)",
+   "grid": "(32,1)x256",
+   "entry": "q36 f32mm T=1 (q36_engine.cu:1536): k_gemv_f32 grid(rows8(256) blocks, T=1)",
+   "n_reps": 7,
+   "gbs_reps": [
+    353.74,
+    354.328,
+    354.413,
+    354.419,
+    354.866,
+    358.574,
+    360.437
+   ],
+   "us_reps": [
+    7.4106,
+    7.3983,
+    7.3966,
+    7.3964,
+    7.3871,
+    7.3107,
+    7.273
+   ],
+   "load_max": 0.25,
+   "provisional": false
+  },
+  "mxfp4_39_grouped_ne320_down": {
+   "median_gbs": 275.862,
+   "pct_of_643_3": 42.88232550909374,
+   "median_us_per_call": 1009.664,
+   "bytes_per_call": 278528000,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_down_multi_kernel<39,false> via launch_down<39>",
+   "grid": "(320,NE)x256",
+   "entry": "native_expert_grouped (gu39/dn39, n_embd2560 n_ff640)",
+   "n_reps": 7,
+   "gbs_reps": [
+    278.104,
+    275.528,
+    275.241,
+    275.862,
+    275.636,
+    276.104,
+    276.028
+   ],
+   "us_reps": [
+    1001.5248,
+    1010.888,
+    1011.9408,
+    1009.664,
+    1010.4928,
+    1008.7809,
+    1009.056
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "mxfp4_39_grouped_ne320_full": {
+   "median_gbs": 352.358,
+   "pct_of_643_3": 54.773511580910935,
+   "median_us_per_call": 2371.4062,
+   "bytes_per_call": 835584000,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_gu_multi_kernel<39,false,false>+swiglu_q8_1_entries+ native_down_multi_kernel<39,false>",
+   "grid": "gu(160,NE)x256 + swiglu + down(320,NE)x256",
+   "entry": "native_expert_grouped (gu39/dn39, n_embd2560 n_ff640)",
+   "n_reps": 7,
+   "gbs_reps": [
+    394.772,
+    401.91,
+    359.478,
+    352.358,
+    352.312,
+    352.066,
+    352.061
+   ],
+   "us_reps": [
+    2116.6231,
+    2079.0338,
+    2324.4402,
+    2371.4062,
+    2371.7136,
+    2373.3743,
+    2373.4064
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "mxfp4_39_grouped_ne320_gu": {
+   "median_gbs": 403.485,
+   "pct_of_643_3": 62.72112544691435,
+   "median_us_per_call": 1380.6113,
+   "bytes_per_call": 557056000,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_gu_multi_kernel<39,false,false> via launch_gu<39>",
+   "grid": "(160,NE)x256",
+   "entry": "native_expert_grouped (gu39/dn39, n_embd2560 n_ff640)",
+   "n_reps": 7,
+   "gbs_reps": [
+    401.781,
+    403.437,
+    403.573,
+    403.485,
+    403.954,
+    402.976,
+    403.583
+   ],
+   "us_reps": [
+    1386.4656,
+    1380.7761,
+    1380.3088,
+    1380.6113,
+    1379.0096,
+    1382.3537,
+    1380.2753
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "mxfp4_39_grouped_ne8_down": {
+   "median_gbs": 250.976,
+   "pct_of_643_3": 39.0138349137261,
+   "median_us_per_call": 27.7445,
+   "bytes_per_call": 6963200,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_down_multi_kernel<39,false> via launch_down<39>",
+   "grid": "(320,NE)x256",
+   "entry": "native_expert_grouped (gu39/dn39, n_embd2560 n_ff640)",
+   "n_reps": 7,
+   "gbs_reps": [
+    249.447,
+    251.668,
+    251.425,
+    251.155,
+    250.879,
+    250.895,
+    250.976
+   ],
+   "us_reps": [
+    27.9145,
+    27.6682,
+    27.695,
+    27.7247,
+    27.7553,
+    27.7534,
+    27.7445
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "mxfp4_39_grouped_ne8_full": {
+   "median_gbs": 332.544,
+   "pct_of_643_3": 51.693455619462156,
+   "median_us_per_call": 62.8175,
+   "bytes_per_call": 20889600,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_gu_multi_kernel<39,false,false>+swiglu_q8_1_entries+ native_down_multi_kernel<39,false>",
+   "grid": "gu(160,NE)x256 + swiglu + down(320,NE)x256",
+   "entry": "native_expert_grouped (gu39/dn39, n_embd2560 n_ff640)",
+   "n_reps": 7,
+   "gbs_reps": [
+    332.378,
+    332.762,
+    332.497,
+    332.499,
+    332.753,
+    332.544,
+    332.593
+   ],
+   "us_reps": [
+    62.849,
+    62.7764,
+    62.8265,
+    62.8261,
+    62.7781,
+    62.8175,
+    62.8082
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "mxfp4_39_grouped_ne8_gu": {
+   "median_gbs": 424.254,
+   "pct_of_643_3": 65.94963469609824,
+   "median_us_per_call": 32.8256,
+   "bytes_per_call": 13926400,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_gu_multi_kernel<39,false,false> via launch_gu<39>",
+   "grid": "(160,NE)x256",
+   "entry": "native_expert_grouped (gu39/dn39, n_embd2560 n_ff640)",
+   "n_reps": 7,
+   "gbs_reps": [
+    428.09,
+    423.736,
+    424.169,
+    424.254,
+    424.586,
+    424.556,
+    423.939
+   ],
+   "us_reps": [
+    32.5315,
+    32.8658,
+    32.8322,
+    32.8256,
+    32.8,
+    32.8023,
+    32.85
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "ple_bf16_gather_direct": {
+   "median_gbs": 0.058863,
+   "pct_of_643_3": 0.009150163220892276,
+   "median_us_per_call": 86.9821,
+   "bytes_per_call": 5120,
+   "T": 1,
+   "method": "host_direct",
+   "kernel": "(none: host PleTable::gather_batch)",
+   "grid": "16 rows/token, 256 inflight",
+   "entry": "PleTable::gather_batch (PleIo::Direct, cache off)",
+   "n_reps": 7,
+   "gbs_reps": [
+    0.057331,
+    0.058363,
+    0.059006,
+    0.059075,
+    0.059149,
+    0.058659,
+    0.058863
+   ],
+   "us_reps": [
+    89.3057,
+    87.7268,
+    86.7711,
+    86.6693,
+    86.5611,
+    87.2845,
+    86.9821
+   ],
+   "load_max": 0.25,
+   "provisional": false,
+   "page_bytes_per_call": 69648,
+   "median_gbs_page": 0.804139
+  },
+  "q8_0_attn_q": {
+   "median_gbs": 612.812,
+   "pct_of_643_3": 95.26068708223225,
+   "median_us_per_call": 54.541,
+   "bytes_per_call": 33423360,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_small_mmvq_kernel<Q80Block,8,false>",
+   "grid": "(12288,1)x128",
+   "entry": "native_mmvq(8) -> native_q8_0_mmvq -> small_mmvq (ncols=1)",
+   "n_reps": 7,
+   "gbs_reps": [
+    598.217,
+    601.16,
+    612.812,
+    612.805,
+    613.055,
+    613.173,
+    612.925
+   ],
+   "us_reps": [
+    55.8716,
+    55.5981,
+    54.541,
+    54.5416,
+    54.5194,
+    54.5089,
+    54.5309
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  },
+  "q8_0_head": {
+   "median_gbs": 669.205,
+   "pct_of_643_3": 104.02689258510804,
+   "median_us_per_call": 1009.3028,
+   "bytes_per_call": 675430400,
+   "T": 1,
+   "method": "graph",
+   "kernel": "native_small_mmvq_kernel<Q80Block,8,false>",
+   "grid": "(248320,1)x128",
+   "entry": "native_mmvq(8) -> native_q8_0_mmvq -> small_mmvq (ncols=1)",
+   "n_reps": 7,
+   "gbs_reps": [
+    656.837,
+    669.293,
+    669.258,
+    669.205,
+    669.233,
+    669.192,
+    665.882
+   ],
+   "us_reps": [
+    1028.308,
+    1009.1694,
+    1009.2227,
+    1009.3028,
+    1009.2601,
+    1009.3228,
+    1014.34
+   ],
+   "load_max": 0.09,
+   "provisional": false
+  }
+ }
+}
