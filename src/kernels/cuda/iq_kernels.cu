@@ -1255,6 +1255,20 @@ template<> struct Split<20> {   // IQ4_NL
         return d * sumi;
     }
 };
+// H2: FP4-specific table lookup. The generic get_int_from_table_16 costs 6 v_perm per
+// 8 nibbles. MXFP4's table is only magnitude+sign: mag(m) for m=0..7 is {0,1,2,3,4,6,8,12}
+// (2 words), so 1 v_perm per 4 nibbles gives the magnitudes, and the sign is applied with
+// SWAR negation in the biased representation: t=(mag|0x80808080) - (signmask & (mag<<1)),
+// then t^0x80808080. Per byte: s=0 -> mag; s=1 -> 128+mag-2*mag=128-mag -> xor 0x80 gives
+// -mag (mod 256). No cross-byte carries: mag<=12 so mag<<1<32 per byte, and the biased
+// value stays >=116 so the subtraction never borrows. 2 perms + ~8 ALU per 8 nibbles,
+// vs 6 perms. Values are the exact kvalues_mxfp4 entries, so the dot is bitwise identical.
+__device__ __forceinline__ uint32_t mxfp4_cvt_word(uint32_t n) {
+    const uint32_t mag = __builtin_amdgcn_perm(0x0c080604u, 0x03020100u, n & 0x07070707u);
+    const uint32_t mask = ((n >> 3) & 0x01010101u) * 255u;   // 0xFF per signed byte, disjoint terms
+    const uint32_t adj = (mag | 0x80808080u) - (mask & (mag << 1));
+    return adj ^ 0x80808080u;
+}
 template<> inline constexpr bool kSplit<39> = true;
 template<> struct Split<39> {   // MXFP4: Split<20> with the FP4 table, byte-aligned nibbles and the E8M0 scale
     using W = Split<20>::W;
@@ -1263,7 +1277,10 @@ template<> struct Split<39> {   // MXFP4: Split<20> with the FP4 table, byte-ali
         const block_mxfp4* bq4 = (const block_mxfp4*) vbq + kbx;
         W r;
 #pragma unroll
-        for (int l = 0; l < 2; ++l) r.v[l] = get_int_from_table_16(get_int_b1(bq4->qs, iqs + l), kvalues_mxfp4);
+        for (int l = 0; l < 2; ++l) {
+            const uint32_t q4 = (uint32_t) get_int_b1(bq4->qs, iqs + l);
+            r.v[l] = make_int2((int) mxfp4_cvt_word(q4 & 0x0f0f0f0fu), (int) mxfp4_cvt_word((q4 >> 4) & 0x0f0f0f0fu));
+        }
         r.dw = e8m0_to_fp32_half(bq4->e);
         return r;
     }
@@ -1741,6 +1758,44 @@ __device__ __forceinline__ void row_dot_80_sub16(const uint8_t* row, const block
     }
 }
 
+// 16-lane sub-warp row dot for K = nb * ipb == 160 (MXFP4-39 gate/up at n_embd 2560: nb=80, ipb=2):
+// 2 rows per warp (16 rows per 256-thread block), bitwise identical addition tree to row_dot_multi.
+// Lane t (<16) keeps lane t's five calls (k=t, t+32, ..., t+128) in s and lane t+16's five calls
+// (k=t+16, ..., t+144) in s16; __fadd_rn(s, s16) is warp_sum's first (+16) step, then xor 8,4,2,1.
+template<int TY, int NC, bool EXACT_N = false, bool STAGE_GRID = false>
+__device__ __forceinline__ void row_dot_160_sub16(const uint8_t* row, const block_q8_1* x, const int (&off)[NC], int n,
+                                                  int t, float (&s)[NC], const uint32_t* __restrict__ s_grid = nullptr) {
+    using F = Fmt<TY>;
+    using S = Split<TY>;
+#pragma unroll
+    for (int c = 0; c < NC; ++c) s[c] = 0.0f;
+    for (int k = t; k < 160; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W w = S::template load<STAGE_GRID>(row, kbx, iqs, s_grid);
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if (EXACT_N || c < n) s[c] += S::apply(w, x + off[c] + kbx * (F::qk / 32), iqs);
+    }
+    float s16[NC];
+#pragma unroll
+    for (int c = 0; c < NC; ++c) s16[c] = 0.0f;
+    for (int k = t + 16; k < 160; k += 32) {
+        const int kbx = k / F::ipb, iqs = F::step * (k % F::ipb);
+        const typename S::W w = S::template load<STAGE_GRID>(row, kbx, iqs, s_grid);
+#pragma unroll
+        for (int c = 0; c < NC; ++c)
+            if (EXACT_N || c < n) s16[c] += S::apply(w, x + off[c] + kbx * (F::qk / 32), iqs);
+    }
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        if (EXACT_N || c < n) {
+            s[c] = __fadd_rn(s[c], s16[c]);
+#pragma unroll
+            for (int o = 8; o > 0; o >>= 1) s[c] += __shfl_xor_sync(0xffffffffu, s[c], o);
+        }
+    }
+}
+
 // 8-lane sub-warp row dot for K = nb * ipb == 160 (the APR trellis gate/up types at n_embd 2560): 4 rows per warp (32 per
 // 256-thread block).  Bitwise row_dot_multi's tree: its lane L sums the calls k = L, L + 32, ... L + 128 in that order, then
 // warp_sum adds lane + 16, then + 8, then 4, 2, 1.  Here lane t of 8 keeps the four sums of the lanes t, t + 8, t + 16 and
@@ -2104,6 +2159,45 @@ __global__ void __launch_bounds__(256) native_gu_multi_kernel(const unsigned lon
             }
             return;
         }
+        if (TG == 39 && xb == 80 && nb * Fmt<TG>::ipb == 160) {   // MXFP4-39: row_dot_160_sub16, 2 rows/warp
+            const int subwarp = threadIdx.x >> 4, t = threadIdx.x & 15;
+            const int row = blockIdx.x * 16 + subwarp;            // 0 .. 2*n_ff
+            if (row >= 2 * L.n_ff) return;
+            const bool is_up = row >= L.n_ff;
+            const int r = is_up ? row - (int) L.n_ff : row;
+            const size_t w_off = (is_up ? L.up_off : 0) + (size_t) r * L.gu_row;
+            float* dst = is_up ? up : gate;
+            for (int g = blockIdx.y; g < ng; g += gridDim.y) {
+                const uint8_t* wr = (const uint8_t*) grp_ptr[g] + w_off;
+                const float sc = L.tail_off ? ((const float*) (grp_ptr[g] + L.tail_off))[is_up ? 1 : 0] : 1.0f;
+                const int e0 = grp_start[g], e1 = grp_start[g + 1];
+                for (int e = e0; e < e1; e += GRP_NC) {
+                    const int n = min(GRP_NC, e1 - e);
+                    if (n == 1) {
+                        const int off1[1] = { ent_tok[e] * 80 };
+                        float s1[1];
+                        row_dot_160_sub16<TG, 1, true, STAGE_GRID>(wr, xq, off1, 1, t, s1, s_grid);
+                        if (t == 0) dst[(size_t) e * L.n_ff + r] = s1[0] * sc;
+                    } else if (n == 2) {
+                        const int off2[2] = { ent_tok[e] * 80, ent_tok[e + 1] * 80 };
+                        float s2[2];
+                        row_dot_160_sub16<TG, 2, true, STAGE_GRID>(wr, xq, off2, 2, t, s2, s_grid);
+                        if (t < 2) dst[(size_t) (e + t) * L.n_ff + r] = s2[t] * sc;
+                    } else if (n == 3) {
+                        const int off3[3] = { ent_tok[e] * 80, ent_tok[e + 1] * 80, ent_tok[e + 2] * 80 };
+                        float s3[3];
+                        row_dot_160_sub16<TG, 3, true, STAGE_GRID>(wr, xq, off3, 3, t, s3, s_grid);
+                        if (t < 3) dst[(size_t) (e + t) * L.n_ff + r] = s3[t] * sc;
+                    } else {
+                        const int off4[4] = { ent_tok[e] * 80, ent_tok[e + 1] * 80, ent_tok[e + 2] * 80, ent_tok[e + 3] * 80 };
+                        float s4[4];
+                        row_dot_160_sub16<TG, 4, true, STAGE_GRID>(wr, xq, off4, 4, t, s4, s_grid);
+                        if (t < 4) dst[(size_t) (e + t) * L.n_ff + r] = s4[t] * sc;
+                    }
+                }
+            }
+            return;
+        }
     }
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
     // cc 6.0 trellis experts (staged codebook): a block takes the row chunks blockIdx.x, + gridDim.x, ... so the 4 KB
@@ -2338,7 +2432,7 @@ __global__ void __launch_bounds__(256) native_down_multi_kernel(const unsigned l
             return;
         }
     } else
-    if constexpr (SUB_DOWN && (TD == 20 || TD == 40)) {   // IQ4_NL (K 40) and NVFP4 (K 20): 8-lane rows
+    if constexpr (SUB_DOWN && (TD == 20 || TD == 40 || TD == 39)) {   // IQ4_NL (K 40), MXFP4-39 (K 40) and NVFP4 (K 20): 8-lane rows
         if (hb == 20) {
             const int r = blockIdx.x * 32 + (threadIdx.x >> 3);
             const int t = threadIdx.x & 7;
@@ -4281,7 +4375,7 @@ void launch_gu(dim3 grid, cudaStream_t s, const unsigned long long* grp_ptr, con
                float* gate, float* up) {
     // the sub-16 rows (row_dot_80_sub16) assume 80 dots per row: (n_embd / qk) * ipb == 80. The APR trellis types
     // (qk 128, ipb 8: 160 dots at n_embd 2560) take the full-warp multi kernel, as before the sub-16 kernels.
-    const bool g_no_sub16_gu = ::strata::kernels::g_no_sub16_gu || (L.n_embd / Fmt<TG>::qk) * Fmt<TG>::ipb != 80;
+    const bool g_no_sub16_gu = ::strata::kernels::g_no_sub16_gu || !((L.n_embd / Fmt<TG>::qk) * Fmt<TG>::ipb == 80 || (TG == 39 && (L.n_embd / Fmt<TG>::qk) * Fmt<TG>::ipb == 160));
     if constexpr (!kSplit<TG>) native_gu_kernel<TG><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up);
     else if (g_old_kernels || split_off<TG>()) native_gu_kernel<TG><<<grid, 256, 0, s>>>(grp_ptr, grp_start, n_groups, ent_tok, X, L, gate, up);
     else if constexpr (kStageIqGrid<TG>) {
@@ -6949,7 +7043,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     const int64_t gy = (v1 || grid_groups <= 0 || grid_groups > cap_groups) ? cap_groups : grid_groups;
     const int gu_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_embd == 2560 && gu_split(L.gu_type) &&
                          gu_qk(L.gu_type) != 128 && L.gu_type != 12 && L.gu_type != 13 &&
-                         (L.n_embd / gu_qk(L.gu_type)) * gu_ipb(L.gu_type) == 80) ? 16 : GU_ROWS;   // qk 128 (APR trellis): no sub-16 rows, see launch_gu
+                         ((L.n_embd / gu_qk(L.gu_type)) * gu_ipb(L.gu_type) == 80 || (L.gu_type == 39 && (L.n_embd / gu_qk(L.gu_type)) * gu_ipb(L.gu_type) == 160))) ? 16 : GU_ROWS;   // qk 128 (APR trellis): no sub-16 rows, see launch_gu; MXFP4-39 takes the 160-dot sub-16
     const dim3 ggu((unsigned) ((2 * L.n_ff + gu_rows - 1) / gu_rows), (unsigned) gy);
 #if STRATA_EXP_LAYOUTS
 #if defined(STRATA_HIP_GFX906)
@@ -7076,7 +7170,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     }
     if (g_exp_phase == 1) return;
     const bool tq_sub8 = (L.d_type == 144 || L.d_type == 146) && !g_old_kernels && !g_no_sub16_gu && L.n_ff == 640 && (tq_stage_on() || tq_sub8_on());   // the trellis down rows as 8-lane rows
-    const int d_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_ff == 640) ? (L.d_type == 20 || L.d_type == 40 || tq_sub8 ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
+    const int d_rows = (!g_old_kernels && !g_no_sub16_gu && L.n_ff == 640) ? (L.d_type == 20 || L.d_type == 40 || L.d_type == 39 || tq_sub8 ? 32 : (L.d_type == 42 ? 16 : 8)) : 8;
     const int tq_ch = tq_sub8 ? tq_row_chunks() : 1;   // the staged trellis down kernel takes this many 32-row chunks a block
     const dim3 gd((unsigned) (((L.n_embd + d_rows - 1) / d_rows + tq_ch - 1) / tq_ch), (unsigned) gy);
 #if STRATA_DOWN_WS_BUILT
