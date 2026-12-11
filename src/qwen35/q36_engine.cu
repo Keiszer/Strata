@@ -207,16 +207,40 @@ __global__ void k_swiglu(const float* g, const float* u, float* h, int64_t n) {
 }
 /// y[t][o] = W[o] . x[t] for f32 W [n_out][n_in], n_in a multiple of 128: one warp per row, float4 loads, 8 rows per
 /// block (grid (ceil(n_out / 8), T)).
+// opt-2 (gfx1201 measured): five float4 weight/activation pairs per lane are preloaded together so the loads are
+// in flight before the FMAs consume them (was one dependent load pair per iteration into one accumulator), and
+// the single-use weights load nontemporal on HIP. The FMAs stay one sequential accumulator in iteration order;
+// only the component grouping of each float4 dot changes (max_abs 9.5e-7 vs the old text at the router shape,
+// rms output 1.59 - see strata-plans/opt-2-gemv.md in the worktree this was measured in).
+#if defined(__HIPCC__)
+typedef float k_gemv_f32_nt4 __attribute__((ext_vector_type(4)));
+__device__ __forceinline__ float4 k_gemv_f32_loadw(const float4* p) {
+    const k_gemv_f32_nt4 tv = __builtin_nontemporal_load(reinterpret_cast<const k_gemv_f32_nt4*>(p));
+    return make_float4(tv.x, tv.y, tv.z, tv.w);
+}
+#else
+__device__ __forceinline__ float4 k_gemv_f32_loadw(const float4* p) { return *p; }
+#endif
 __global__ void k_gemv_f32(const float* W, const float* x, float* y, int n_in, int n_out) {
     const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
     const int o = blockIdx.x * 8 + warp;
     if (o >= n_out) return;
     const float4* wr = (const float4*) (W + (size_t) o * n_in);
     const float4* xr = (const float4*) (x + (size_t) blockIdx.y * n_in);
+    const int n4 = n_in / 4;
     float acc = 0.f;
-    for (int i = lane; i < n_in / 4; i += 32) {
+    int i = lane;
+    while (i + 4 * 32 < n4) {
+        float4 wv[5], xv[5];
+#pragma unroll
+        for (int q = 0; q < 5; ++q) { wv[q] = k_gemv_f32_loadw(wr + i + q * 32); xv[q] = xr[i + q * 32]; }
+#pragma unroll
+        for (int q = 0; q < 5; ++q) { acc += wv[q].x * xv[q].x; acc += wv[q].y * xv[q].y; acc += wv[q].z * xv[q].z; acc += wv[q].w * xv[q].w; }
+        i += 5 * 32;
+    }
+    for (; i < n4; i += 32) {
         const float4 a = wr[i], b = xr[i];
-        acc += a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+        acc += a.x * b.x; acc += a.y * b.y; acc += a.z * b.z; acc += a.w * b.w;
     }
     for (int m = 16; m > 0; m >>= 1) acc += __shfl_xor_sync(0xffffffffu, acc, m);
     if (lane == 0) y[(size_t) blockIdx.y * n_out + o] = acc;

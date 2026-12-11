@@ -66,16 +66,32 @@ __global__ void bf16_f32_mmvf_kernel(const float* __restrict__ x, const uint16_t
     const uint32_t* weights2 = reinterpret_cast<const uint32_t*>(row);
     const float2* inputs2 = reinterpret_cast<const float2*>(x);
     __shared__ float partials[32];
-    if (t < 32) partials[t] = 0.0f;
-    __syncthreads();
+    const bool fastpath = (BLOCK_SIZE == 256 && fast != 0 && n_in == 2560);
+    // The fast path never reads partials before the lane-0 stores below (and the __syncthreads that follows
+    // them), so it skips the zeroing barrier the general path needs for its zeroed tail (opt-2: the second
+    // reduction masks lanes >= BLOCK_SIZE/32 instead, same values, bitwise unchanged).
+    if (!fastpath) {
+        if (t < 32) partials[t] = 0.0f;
+        __syncthreads();
+    }
     float acc = 0.0f;
-    if (BLOCK_SIZE == 256 && fast != 0 && n_in == 2560) {
+    if (fastpath) {
         // STRATA_SMALL_UNR bit 0: the router-shaped single-column read, five passes of one weight pair each (all in range), constant
         // trip count so the weight and activation loads of the five passes are in flight together.  The same FMAs in the same order.
         uint32_t wv[5];
         float2 xv[5];
 #pragma unroll
-        for (int qq = 0; qq < 5; ++qq) { wv[qq] = weights2[t + qq * BLOCK_SIZE]; xv[qq] = inputs2[t + qq * BLOCK_SIZE]; }
+        for (int qq = 0; qq < 5; ++qq) {
+            // opt-2 (gfx1201): the weights are read once per call position and never reused, so on HIP they
+            // load nontemporal (streaming) instead of through the cache the activations want to stay in.
+            // Same values in the same FMA order: bitwise unchanged (CUDA keeps its measured plain loads).
+#if defined(__HIPCC__)
+            wv[qq] = __builtin_nontemporal_load(weights2 + t + qq * BLOCK_SIZE);
+#else
+            wv[qq] = weights2[t + qq * BLOCK_SIZE];
+#endif
+            xv[qq] = inputs2[t + qq * BLOCK_SIZE];
+        }
 #pragma unroll
         for (int qq = 0; qq < 5; ++qq) {
             acc = __fmaf_rn(f32_from_bf16((uint16_t) wv[qq]), xv[qq].x, acc);
@@ -105,7 +121,7 @@ __global__ void bf16_f32_mmvf_kernel(const float* __restrict__ x, const uint16_t
         // All lanes have the same reduced value; one store avoids a same-value shared-memory race.
         if ((t & 31) == 0) partials[t / 32] = acc;
         __syncthreads();
-        if (t < 32) acc = mmvf_warp_sum(partials[t]);
+        if (t < 32) acc = mmvf_warp_sum(t < BLOCK_SIZE / 32 ? partials[t] : 0.0f);  // general path stored zeros here: same sum
     }
     if (t == 0) y[blockIdx.x] = acc;
 }
@@ -343,7 +359,21 @@ int mmvf_fast_bit() {
     const char* e = std::getenv("STRATA_SMALL_UNR");
     if (e != nullptr) return std::atoi(e) & 1;
 #if defined(__HIPCC__)
-    return 0;
+    // opt-2: measured on gfx1201 (RX 9070) - the unrolled read is bitwise the general loop (same FMAs in the
+    // same order, see STRATA_MMVF_CHECK) and 15-21% faster at the router/indexer shapes, so gfx12 HIP turns
+    // it on by default here. An explicit STRATA_SMALL_UNR still wins (checked above); other HIP archs stay off.
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return 0; }
+    if (!per_dev[dev]) {
+        cudaDeviceProp prop{};
+        const bool ok = cudaGetDeviceProperties(&prop, dev) == cudaSuccess;
+        if (!ok) cudaGetLastError();
+        const bool gfx12 = ok && (std::strcmp(prop.gcnArchName, "gfx1200") == 0 ||
+                                  std::strcmp(prop.gcnArchName, "gfx1201") == 0 ||
+                                  std::strcmp(prop.gcnArchName, "gfx1250") == 0);
+        per_dev[dev] = 1 + (gfx12 ? 1 : 0);
+    }
+    return per_dev[dev] - 1;
 #else
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { cudaGetLastError(); return 0; }
